@@ -52,11 +52,13 @@ PLIST may include :models :usage :buffer-name."
              (line (agent-ide-sidebar--format-line1 session nil)))
         (should (string-match-p "myproject" line))
         (should (string-match-p "<2>" line))
-        (should (string-match-p "\\[running\\]" line)))
+        (should (equal line "● myproject <2>"))
+        (should (equal (get-text-property 0 'help-echo line)
+                       "running")))
     (agent-ide-sidebar-test--teardown)))
 
 (ert-deftest agent-ide-sidebar-truncates-long-project-name ()
-  "Long project names end with .. and keep bracketed status."
+  "Long project names end with .. and keep the status icon."
   (unwind-protect
       (cl-letf (((symbol-function 'agent-ide-sidebar--line1-fits-p)
                  (lambda (line _window)
@@ -66,7 +68,8 @@ PLIST may include :models :usage :buffer-name."
                (line (substring-no-properties
                       (agent-ide-sidebar--format-line1 session nil))))
           (should (string-match-p "\\.\\." line))
-          (should (string-suffix-p "[idle]" line))
+          (should (string-prefix-p "○ very-" line))
+          (should (string-suffix-p ".." line))
           (should (<= (string-width line) 18))))
     (agent-ide-sidebar-test--teardown)))
 
@@ -99,8 +102,8 @@ PLIST may include :models :usage :buffer-name."
           (let ((text (buffer-substring-no-properties (point-min) (point-max))))
             (should (string-match-p "a" text))
             (should (string-match-p "b" text))
-            (should (string-match-p "idle" text))
-            (should (string-match-p "running" text))
+            (should (string-match-p "^○ a$" text))
+            (should (string-match-p "^● b$" text))
             (should-not (string-match-p "\\[\\+ New\\]" text))
             (should (= (length agent-ide-sidebar--entries) 2)))))
     (agent-ide-sidebar-test--teardown)))
@@ -240,7 +243,7 @@ PLIST may include :models :usage :buffer-name."
         (should (not (buffer-live-p (agent-ide-session-buffer session)))))
     (agent-ide-sidebar-test--teardown)))
 
-(ert-deftest agent-ide-sidebar-status-change-updates-text ()
+(ert-deftest agent-ide-sidebar-status-change-updates-icon ()
   "agent-ide--set-status schedules a visible sidebar refresh."
   (unwind-protect
       (let ((session (agent-ide-sidebar-test--make-session "/tmp/a" "idle")))
@@ -250,7 +253,7 @@ PLIST may include :models :usage :buffer-name."
         (agent-ide-sidebar--flush-refresh)
         (with-current-buffer agent-ide-sidebar-buffer-name
           (should (string-match-p
-                   "running"
+                   "^● a$"
                    (buffer-substring-no-properties (point-min) (point-max))))))
     (agent-ide-sidebar-test--teardown)))
 
@@ -282,15 +285,18 @@ PLIST may include :models :usage :buffer-name."
     (agent-ide-sidebar-test--teardown)))
 
 (ert-deftest agent-ide-sidebar-shows-ask-when-permission-pending ()
-  "Pending permission replaces status with [ask]."
+  "Pending permission takes precedence over the running icon."
   (unwind-protect
       (let ((session (agent-ide-sidebar-test--make-session "/tmp/a" "running")))
         (puthash "permission-1"
                  (list :permission t :pending t :title "Shell")
                  (agent-ide-session-tool-calls session))
-        (let ((line (substring-no-properties
-                     (agent-ide-sidebar--format-line1 session nil))))
-          (should (string-match-p "\\[ask\\]" line))))
+        (let ((line (agent-ide-sidebar--format-line1 session t)))
+          (should (string-prefix-p "● " line))
+          (should (memq 'agent-ide-sidebar-status-other
+                        (get-text-property 0 'face line)))
+          (should (equal (get-text-property 0 'help-echo line)
+                         "Awaiting your response"))))
     (agent-ide-sidebar-test--teardown)))
 
 (provide 'agent-ide-sidebar-test)

@@ -427,7 +427,7 @@ Keep the session ID, transcript and draft.  Never interrupt an active turn."
 
 ;;;###autoload
 (defun agent-ide-resume-history (&optional all-projects directory source-session)
-  "Choose backend history for DIRECTORY or this project.
+  "Choose backend history for DIRECTORY or this project, newest first.
 A prefix uses ALL-PROJECTS.  Use SOURCE-SESSION's backend configuration,
 or the current session's configuration, otherwise `agent-ide-command'."
   (interactive "P")
@@ -452,7 +452,14 @@ or the current session's configuration, otherwise `agent-ide-command'."
     (unless candidates
       (user-error "No backend sessions%s"
                   (if directory " in this project; use C-u M-x agent-ide-resume for all projects" "")))
-    (let ((entry (cdr (assoc (completing-read "Resume session: " candidates nil t) candidates))))
+    (let* ((table (lambda (string predicate action)
+                    (if (eq action 'metadata)
+                        '(metadata (display-sort-function . identity)
+                                   (cycle-sort-function . identity))
+                      (complete-with-action action candidates string predicate))))
+           (choice (completing-read "Resume session: " table nil t
+                                    nil nil (caar candidates)))
+           (entry (cdr (assoc choice candidates))))
       (unless entry (user-error "No session selected"))
       (agent-ide--resume-entry
        (append `((command . ,command) (environment . ,environment) (mcpServers . ,mcp-servers))

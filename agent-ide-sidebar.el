@@ -89,7 +89,7 @@
 
 (defface agent-ide-sidebar-status-other
   '((t :inherit warning))
-  "Face for interrupting/starting and other statuses."
+  "Face for sessions awaiting a response."
   :group 'agent-ide-sidebar)
 
 (defface agent-ide-sidebar-current
@@ -97,15 +97,20 @@
   "Face for the selected sidebar entry."
   :group 'agent-ide-sidebar)
 
-(defun agent-ide-sidebar--status-face (status)
-  "Return face symbol for STATUS string."
-  (let ((normalized (downcase (or status ""))))
-    (cond
-     ((member normalized '("idle" "")) 'agent-ide-sidebar-status-idle)
-     ((member normalized '("running" "working"))
-      'agent-ide-sidebar-status-running)
-     ((equal normalized "failed") 'agent-ide-sidebar-status-failed)
-     (t 'agent-ide-sidebar-status-other))))
+(defun agent-ide-sidebar--status-icon (status)
+  "Return a compact icon for STATUS with its full label as hover help."
+  (let* ((state (downcase status))
+         (face (pcase state
+                 ("idle" 'agent-ide-sidebar-status-idle)
+                 ((or "running" "working") 'agent-ide-sidebar-status-running)
+                 ("ask" 'agent-ide-sidebar-status-other)
+                 ("failed" 'agent-ide-sidebar-status-failed)
+                 ((or "starting" "initializing" "creating-session" "resuming"
+                      "interrupting") 'font-lock-constant-face)
+                 (_ 'shadow)))
+         (glyph (if (memq face '(agent-ide-sidebar-status-idle shadow)) "○" "●")))
+    (propertize glyph 'face face 'help-echo
+                (if (equal state "ask") "Awaiting your response" status))))
 
 (defun agent-ide-sidebar--buffer-index (session)
   "Return numeric buffer index for SESSION, or nil."
@@ -129,8 +134,7 @@
 (defun agent-ide-sidebar--line1-fits-p (line window)
   "Return non-nil when LINE fits in WINDOW's body.
 Uses pixel widths so wide glyphs like ●/○ are measured correctly.
-Leaves a one-character margin so the final `]' is not clipped by
-window dividers / truncation glyphs."
+Leaves a margin for window dividers and truncation glyphs."
   (cond
    ((and window
          (display-graphic-p)
@@ -147,17 +151,12 @@ window dividers / truncation glyphs."
         (setq cols 28))
       (<= (string-width line) (max 1 (- cols 2)))))))
 
-(defun agent-ide-sidebar--truncate-project (project index status-text &optional dot)
-  "Truncate PROJECT so line 1 fits the sidebar width.
-INDEX is a numeric buffer index or nil.  STATUS-TEXT is like \"[idle]\".
-DOT is the visibility marker (●/○).  Ellipsis is \"..\"."
+(defun agent-ide-sidebar--truncate-project (project icon index-text)
+  "Fit PROJECT between the leading ICON and INDEX-TEXT in the sidebar."
   (let* ((window (agent-ide-sidebar--session-window))
-         (dot (or dot "●"))
-         (index-text (if index (format " <%d>" index) ""))
          (ellipsis "..")
          (name project)
-         (make-line (lambda (n)
-                      (concat dot " " n index-text " " status-text))))
+         (make-line (lambda (n) (concat icon " " n index-text))))
     (while (and (not (agent-ide-sidebar--line1-fits-p
                       (funcall make-line name) window))
                 (> (string-width name) (string-width ellipsis)))
@@ -218,30 +217,24 @@ DOT is the visibility marker (●/○).  Ellipsis is \"..\"."
 (defun agent-ide-sidebar--format-line1 (session selected-p)
   "Return propertized first line for SESSION.
 When SELECTED-P is non-nil, apply `agent-ide-sidebar-current'.
-Visibility indicator uses ●/○ independently.
-Long project names are truncated with \"..\" so status stays visible."
-  (let* ((dot (if (agent-ide-sidebar--session-visible-p session) "●" "○"))
-         (project (or (agent-ide--session-title session)
+Visible sessions have bold titles."
+  (let* ((project (or (agent-ide--session-title session)
                       (agent-ide--directory-name (agent-ide-session-directory session))))
          (index (agent-ide-sidebar--buffer-index session))
-         (status (agent-ide-sidebar--display-status session))
-         (status-text (format "[%s]" status))
-         (project (agent-ide-sidebar--truncate-project
-                   project index status-text dot))
-         (prefix (concat dot " " project
-                         (if index (format " <%d>" index) "")
-                         " "))
-         (line (concat prefix status-text)))
+         (index-text (if index (format " <%d>" index) ""))
+         (icon (agent-ide-sidebar--status-icon
+                (agent-ide-sidebar--display-status session)))
+         (title (if (agent-ide-sidebar--session-visible-p session)
+                    (propertize project 'face 'bold)
+                  project))
+         (line (concat icon " "
+                       (agent-ide-sidebar--truncate-project title icon index-text)
+                       index-text)))
     (add-text-properties
      0 (length line)
      (list 'agent-ide-session session
            'agent-ide-sidebar-entry t)
      line)
-    (add-face-text-property
-     (length prefix) (length line)
-     (agent-ide-sidebar--status-face
-      (if (equal status "ask") "running" status))
-     nil line)
     (when selected-p
       (add-face-text-property 0 (length line) 'agent-ide-sidebar-current t line))
     line))
@@ -249,7 +242,7 @@ Long project names are truncated with \"..\" so status stays visible."
 (defun agent-ide-sidebar--format-line2 (session)
   "Return propertized second line for SESSION (model)."
   (let* ((model (or (agent-ide-renderer--model-label session) "—"))
-         (text (concat "  " model)))
+         (text (propertize (concat "  " model) 'face 'shadow)))
     (add-text-properties
      0 (length text)
      (list 'agent-ide-session session

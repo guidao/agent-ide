@@ -46,7 +46,8 @@
             ;; This is an ordinary project buffer, not an Agent IDE buffer.
             (setq default-directory directory)
             (cl-letf (((symbol-function 'completing-read)
-                       (lambda (_prompt collection &rest _) (caar collection))))
+                       (lambda (_prompt collection &rest _)
+                         (car (all-completions "" collection)))))
               (setq session (call-interactively #'agent-ide-resume))))
           (let ((deadline (+ (float-time) 5)))
             (while (and (not (equal (agent-ide-session-status session) "idle"))
@@ -61,7 +62,8 @@
           (with-temp-buffer
             (setq default-directory directory)
             (cl-letf (((symbol-function 'completing-read)
-                       (lambda (_prompt collection &rest _) (caar collection))))
+                       (lambda (_prompt collection &rest _)
+                         (car (all-completions "" collection)))))
               (should (eq session (call-interactively #'agent-ide-resume)))))
           (should (equal agent-ide--sessions (list session)))
           (with-temp-buffer

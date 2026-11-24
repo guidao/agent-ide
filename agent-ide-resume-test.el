@@ -225,7 +225,8 @@
               (should-not agent-ide--sessions)
               (let ((restored
                      (cl-letf (((symbol-function 'completing-read)
-                                (lambda (_prompt collection &rest _) (caar collection))))
+                                (lambda (_prompt collection &rest _)
+                                  (car (all-completions "" collection)))))
                        (agent-ide-resume-history nil directory))))
                 (push (agent-ide-session-buffer restored) buffers)
                 (agent-ide-resume-test--wait

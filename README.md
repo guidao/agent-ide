@@ -101,8 +101,10 @@ other session. Drafts are preserved and closed buffers are excluded. The command
 is also available as `M-x agent-ide-switch-buffer` from other buffers.
 
 Run `M-x agent-ide-resume` to choose a saved conversation for the current
-project. Use `C-u M-x agent-ide-resume` to search all projects. Candidates
-show the first prompt's title, backend, directory, last activity and session ID.
+project. Use `C-u M-x agent-ide-resume` to search all projects. Sessions are
+listed by last activity, newest first, with the most recent selected by default.
+Candidates show the first prompt's title, backend, directory, last activity and
+session ID.
 Selecting an already connected conversation opens its existing buffer.
 
 When an agent process exits, its transcript stays open with a `disconnected`
@@ -254,7 +256,9 @@ releases its downloads, temporary files and player.
 
 ### Session sidebar
 
-A left sidebar lists live sessions. Each entry shows project/`[status]` (or `[ask]` when a permission prompt is waiting), model, and an optional third line for the active tool/approval. From a session buffer, press `C-c C-b` (or `M-x agent-ide-sidebar`) to focus it.
+A left sidebar lists live sessions. Each project starts with a status dot. A muted ring marks an idle or offline session. A filled dot uses the theme’s success color for running, warning for a pending response, error for failure, and accent color for transitions such as resuming. Hover over the dot for the exact status.
+
+Projects open in a window have bold titles. The model appears underneath in muted text, followed by the active tool or approval when present. Press `C-c C-b` in a session buffer (or run `M-x agent-ide-sidebar`) to focus the sidebar.
 
 | Key | Action |
 |---|---|
