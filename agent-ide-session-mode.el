@@ -376,12 +376,12 @@ already show a postframe/posframe avoid an extra *Completions* buffer."
 (defun agent-ide-previous-prompt-history ()
   "Replace prompt with the previous history entry."
   (interactive)
-  (agent-ide-session-mode--cycle-history -1))
+  (agent-ide-session-mode--cycle-history 1))
 
 (defun agent-ide-next-prompt-history ()
-  "Replace prompt with the next history entry."
+  "Recall a newer prompt, returning to the draft after the newest entry."
   (interactive)
-  (agent-ide-session-mode--cycle-history 1))
+  (agent-ide-session-mode--cycle-history -1))
 
 (defun agent-ide-follow-thing-at-point ()
   "Open the Markdown link, bare URL, or local path at point.
@@ -413,24 +413,29 @@ Full URLs open with `browse-url'; file paths open with `find-file'."
   "Cycle current prompt history by DELTA."
   (let* ((session (or (agent-ide--session-for-buffer)
                       (user-error "No Agent IDE session")))
-         (history (agent-ide-session-prompt-history session)))
-    (unless history
+         (history (agent-ide-session-prompt-history session))
+         (draft (agent-ide--session-metadata-get session :history-draft))
+         (current (if draft (or (agent-ide-session-prompt-history-index session) 0) -1))
+         (next (max -1 (min (1- (length history)) (+ current delta))))
+         (start (agent-ide-session-input-start-marker session)))
+    (unless (or history draft)
       (user-error "No prompt history"))
-    (let* ((current (or (agent-ide-session-prompt-history-index session)
-                        (if (> delta 0) -1 (length history))))
-           (next (max 0 (min (1- (length history)) (+ current delta))))
-           (text (nth next history))
-           (start (agent-ide-session-input-start-marker session))
-           (end (agent-ide-session-input-end-marker session)))
-      (setf (agent-ide-session-prompt-history-index session) next)
-      (with-current-buffer (agent-ide-session-buffer session)
-        (let ((inhibit-read-only t))
-          (delete-region (marker-position start) (marker-position end))
-          (goto-char (marker-position start))
-          (insert text)
-          (set-marker end (point))
-          (agent-ide-renderer-make-input-editable session)
-          (agent-ide-renderer-style-input-region session))))))
+    (unless (agent-ide-renderer-input-active-p session)
+      (user-error "No editable prompt"))
+    (unless (= current next)
+      (when (= current -1)
+        (let ((text (agent-ide-renderer-current-input session t)))
+          (agent-ide--session-metadata-put
+           session :history-draft
+           (cons text (max 0 (min (length text) (- (point) start)))))))
+      (if (>= next 0)
+          (progn
+            (agent-ide-renderer-replace-current-input session (nth next history))
+            (setf (agent-ide-session-prompt-history-index session) next))
+        (agent-ide-renderer-replace-current-input session (car draft))
+        (goto-char (+ start (cdr draft)))
+        (agent-ide--session-metadata-put session :history-draft nil)
+        (setf (agent-ide-session-prompt-history-index session) nil)))))
 
 (define-derived-mode agent-ide-session-mode text-mode "Agent-IDE"
   "Major mode for agent ACP IDE sessions."

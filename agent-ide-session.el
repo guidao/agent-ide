@@ -237,20 +237,23 @@ With prefix argument, prompt for DIRECTORY."
            (read-directory-name "Agent IDE directory: "))))
   (agent-ide--start-session directory))
 
+(defun agent-ide--sessions-in-directory (directory)
+  "Return open sessions whose working directory is DIRECTORY."
+  (agent-ide--cleanup-dead-sessions)
+  (let ((root (file-name-as-directory (file-truename directory))))
+    (cl-remove-if-not
+     (lambda (session)
+       (string= root (file-name-as-directory
+                      (file-truename (agent-ide-session-directory session)))))
+     agent-ide--sessions)))
+
 ;;;###autoload
 (defun agent-ide ()
   "Open a Agent IDE session for the current project."
   (interactive)
-  (agent-ide--cleanup-dead-sessions)
   (let* ((directory (agent-ide--working-directory))
-         (session (cl-find-if
-                   (lambda (candidate)
-                     (string= (file-truename directory)
-                              (file-truename
-                               (agent-ide-session-directory candidate))))
-                   agent-ide--sessions)))
-    (if (and session
-             (buffer-live-p (agent-ide-session-buffer session)))
+         (session (car (agent-ide--sessions-in-directory directory))))
+    (if session
         (agent-ide--display-buffer (agent-ide-session-buffer session))
       (agent-ide--start-session directory))))
 
@@ -287,6 +290,7 @@ Creates a fresh editable prompt.  Does not send to the agent."
   (agent-ide-renderer-replace-current-input session prompt)
   (push prompt (agent-ide-session-prompt-history session))
   (setf (agent-ide-session-prompt-history-index session) nil)
+  (agent-ide--session-metadata-put session :history-draft nil)
   (agent-ide-renderer-freeze-current-input session)
   (agent-ide-renderer-create-prompt session t))
 
@@ -554,34 +558,47 @@ Interactively, choose from the available models reported by the agent."
 (defun agent-ide--find-session-for-buffer ()
   "Find a agent-ide session matching the current buffer's project.
 Falls back to the most recently created session."
-  (agent-ide--cleanup-dead-sessions)
   (or (agent-ide--session-for-buffer)
-      (when-let* ((dir (agent-ide--working-directory)))
-        (cl-find-if
-         (lambda (s)
-           (string= (file-truename dir)
-                    (file-truename (agent-ide-session-directory s))))
-         agent-ide--sessions))
+      (car (agent-ide--sessions-in-directory (agent-ide--working-directory)))
       (car agent-ide--sessions)))
+
+(defun agent-ide--region-target-session ()
+  "Select the session that should receive the current region."
+  (or (agent-ide--session-for-buffer)
+      (let* ((directory (agent-ide--working-directory))
+             (sessions (agent-ide--sessions-in-directory directory)))
+        (cond
+         ((null sessions)
+          (unless agent-ide-command
+            (user-error "`agent-ide-command' is empty"))
+          (agent-ide--start-session directory))
+         ((null (cdr sessions)) (car sessions))
+         (t
+          (let* ((choices
+                  (mapcar (lambda (session)
+                            (let ((name (buffer-name (agent-ide-session-buffer session)))
+                                  (title (agent-ide--session-title session)))
+                              (cons (if title (format "%s  %s" title name) name)
+                                    session)))
+                          sessions))
+                 (choice (completing-read "Insert region in session: " choices nil t))
+                 (session (cdr (assoc choice choices))))
+            (unless (agent-ide--session-live-p session)
+              (user-error "Selected session is no longer open"))
+            session))))))
 
 ;;;###autoload
 (defun agent-ide-yank-region ()
   "Insert the active region as file+line-number context into a agent-ide prompt.
 
 When called from a agent-ide session buffer, inserts directly.
-Otherwise finds the session for the current project.
-If no session exists, starts one first."
+Otherwise use a session in the current project, choosing if several
+are open.  If the project has no session, start one first."
   (interactive)
   (let ((region (agent-ide--get-region)))
     (unless region
       (user-error "No region selected"))
-    (unless agent-ide-command
-      (user-error "`agent-ide-command' is empty"))
-    (let* ((session (or (agent-ide--find-session-for-buffer)
-                        (progn
-                          (message "Starting agent-ide session...")
-                          (agent-ide--start-session
-                           (agent-ide--working-directory)))))
+    (let* ((session (agent-ide--region-target-session))
            (text (agent-ide--format-region-context
                   region
                   (agent-ide-session-directory session)))
@@ -590,19 +607,20 @@ If no session exists, starts one first."
       (unless (get-buffer-window buffer t)
         (agent-ide--display-buffer buffer))
       (with-current-buffer buffer
-        (when (agent-ide-renderer-input-active-p session)
-          (let ((inhibit-read-only t)
-                (input-end (agent-ide-session-input-end-marker session)))
-            (goto-char (marker-position input-end))
-            (unless (bolp)
-              (insert "\n"))
-            (insert text)
-            (unless (bolp)
-              (insert "\n"))
-            (set-marker input-end (point))
-            (agent-ide-renderer-make-input-editable session)
-            (agent-ide-renderer-style-input-region session)
-            (agent-ide-renderer-follow-input session)))))))
+        (unless (agent-ide-renderer-input-active-p session)
+          (agent-ide-renderer-create-prompt session t))
+        (let ((inhibit-read-only t)
+              (input-end (agent-ide-session-input-end-marker session)))
+          (goto-char input-end)
+          (unless (bolp)
+            (insert "\n"))
+          (insert text)
+          (unless (bolp)
+            (insert "\n"))
+          (set-marker input-end (point))
+          (agent-ide-renderer-make-input-editable session)
+          (agent-ide-renderer-style-input-region session)
+          (agent-ide-renderer-follow-input session))))))
 
 (provide 'agent-ide-session)
 

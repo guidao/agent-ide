@@ -177,6 +177,37 @@
           (agent-ide-transcript--handle-permission session request)))
       (should-not (equal (car keys) (cadr keys))))))
 
+(ert-deftest agent-ide-yank-region-starts-project-session-and-keeps-selection ()
+  (skip-unless (and (fboundp 'acp-make-client) (executable-find "python3")))
+  (let* ((directory (file-name-as-directory (make-temp-file "agent-ide-region-" t)))
+         (state-file (expand-file-name "state.json" directory))
+         (agent-ide-command (list (executable-find "python3") "-u"
+                                  agent-ide-resume-test--fixture state-file "both"))
+         (agent-ide--sessions nil)
+         (other (agent-ide--create-session default-directory t)))
+    (unwind-protect
+        (with-temp-buffer
+          (setq default-directory directory
+                buffer-file-name (expand-file-name "sample.el" directory))
+          (setq-local transient-mark-mode t)
+          (insert "project-specific selection")
+          (set-mark (point-min))
+          (setq mark-active t)
+          (cl-letf (((symbol-function 'agent-ide--display-buffer) #'ignore))
+            (agent-ide-yank-region))
+          (let* ((target (car agent-ide--sessions))
+                 (draft (agent-ide-renderer-current-input target t)))
+            (should (equal (agent-ide-session-directory target) directory))
+            (should (string-match-p "sample.el:1-1" draft))
+            (should (string-match-p "project-specific selection" draft))
+            (agent-ide-resume-test--wait
+             (lambda () (equal (agent-ide-session-status target) "idle")))
+            (should (equal (agent-ide-renderer-current-input target t) draft))
+            (should (equal (agent-ide-renderer-current-input other) ""))))
+      (dolist (session (copy-sequence agent-ide--sessions))
+        (kill-buffer (agent-ide-session-buffer session)))
+      (delete-directory directory t))))
+
 (ert-deftest agent-ide-resume-real-process-roundtrip ()
   "Exercise real JSON-RPC transport, idle exit, reconnection and cold load."
   (skip-unless (and (fboundp 'acp-make-client) (executable-find "python3")))

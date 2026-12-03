@@ -85,7 +85,7 @@ Type your prompt and press `C-c C-m` (or `Return` with a configured binding) to 
 | `agent-ide-paste-image` | `C-c C-v` | Attach an image from the clipboard |
 | `agent-ide-remove-attachment` | — | Remove an image from the current draft |
 | `agent-ide-reconnect` | — | Reconnect an idle session, preserving its ID, transcript and draft |
-| `agent-ide-yank-region` | `C-c C-y` | Insert the active region as file+line context |
+| `agent-ide-yank-region` | `C-c C-y` | Insert the region into the current session. From source buffers, choose among this project's sessions or start one if needed. |
 | `agent-ide-sidebar` | `C-c C-b` | Focus the session sidebar |
 | `agent-ide-switch-buffer` | `C-c C-j` | Choose an open agent buffer with minibuffer completion |
 | `agent-ide-approve-permission` | `C-c C-a` | Allow the newest pending request once; use `C-u` to always allow |
@@ -207,7 +207,7 @@ On the response viewport:
 | Key | Action |
 |---|---|
 | `C-c RET` | Submit prompt |
-| `M-p` / `M-n` | Cycle through prompt history |
+| `M-p` / `M-n` | Recall older / newer prompts, newest first. Moving past the newest restores your draft and cursor. |
 | `/` | Insert a slash for agent commands |
 | `TAB` | Complete slash commands (with descriptions) |
 

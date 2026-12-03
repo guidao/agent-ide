@@ -1752,6 +1752,7 @@ When VERBATIM is non-nil, preserve trailing whitespace for draft restoration."
         (agent-ide-renderer--writable
           (agent-ide-renderer-make-input-editable session)
           (delete-region start-pos end-pos)
+          (goto-char start-pos)
           (insert text)
           (set-marker input-end (point))
           (agent-ide-renderer-style-input-region session)

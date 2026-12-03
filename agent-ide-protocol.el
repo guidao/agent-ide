@@ -183,7 +183,8 @@ When SILENT is non-nil, suppress status messages."
                  (agent-ide--set-status session "idle")
                  (agent-ide-renderer-update-header session)
                  (agent-ide-renderer-append-status session "Ready.")
-                 (agent-ide-renderer-create-prompt session)
+                 (unless (agent-ide-renderer-input-active-p session)
+                   (agent-ide-renderer-create-prompt session))
                  ;; Apply default model after session is ready.
                  (when agent-ide-model
                    (agent-ide-protocol-set-model
