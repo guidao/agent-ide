@@ -170,6 +170,9 @@
   "Seconds between animated trailing ellipsis frames in busy prompt help.
 When nil or zero, busy prompt help displays its text unchanged.")
 
+(defvar agent-ide-show-header-line nil
+  "When non-nil, display the session info header line in session buffers.")
+
 (defvar agent-ide-header-icon-animation-interval 0.18
   "Seconds between rotations of the Agent IDE icon in the session header.
 When nil or zero, the icon is displayed without animation.")
@@ -1397,21 +1400,24 @@ Use a compact text fallback in terminals and builds without PNG support."
           (agent-ide-renderer--header-summary session)))
 
 (defun agent-ide-renderer--set-header-line (session &optional refresh-summary)
-  "Set SESSION's header line using the current icon animation frame."
+  "Set or clear SESSION's header line using the current icon animation frame."
   (when-let* ((buffer (agent-ide-session-buffer session)))
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
-        (when (or refresh-summary
-                  (not (agent-ide--session-metadata-get session :header-summary)))
-          (agent-ide--session-metadata-put
-           session :header-summary (agent-ide-renderer--header-summary session)))
-        (setq header-line-format
-              ;; Escape mode-line syntax while retaining faces and tooltips.
-              (replace-regexp-in-string
-               "%" (lambda (match) (concat match match))
-               (concat " " (agent-ide-renderer--header-icon-string) " "
-                       (agent-ide--session-metadata-get session :header-summary))
-               t t))
+        (if agent-ide-show-header-line
+            (progn
+              (when (or refresh-summary
+                        (not (agent-ide--session-metadata-get session :header-summary)))
+                (agent-ide--session-metadata-put
+                 session :header-summary (agent-ide-renderer--header-summary session)))
+              (setq header-line-format
+                    ;; Escape mode-line syntax while retaining faces and tooltips.
+                    (replace-regexp-in-string
+                     "%" (lambda (match) (concat match match))
+                     (concat " " (agent-ide-renderer--header-icon-string) " "
+                             (agent-ide--session-metadata-get session :header-summary))
+                     t t)))
+          (setq header-line-format nil))
         (force-mode-line-update)))))
 
 (defun agent-ide-renderer--stop-header-icon-animation ()
@@ -1422,20 +1428,23 @@ Use a compact text fallback in terminals and builds without PNG support."
 
 (defun agent-ide-renderer--advance-header-icon ()
   "Advance the icon in visible session headers, stopping when all are hidden."
-  (setq agent-ide-renderer--header-icon-frame
-        (mod (1+ agent-ide-renderer--header-icon-frame) 4))
-  (let ((has-live-session nil))
-    (dolist (session agent-ide--sessions)
-      (when (and (agent-ide--session-live-p session)
-                 (get-buffer-window (agent-ide-session-buffer session) t))
-        (setq has-live-session t)
-        (agent-ide-renderer--set-header-line session)))
-    (unless has-live-session
-      (agent-ide-renderer--stop-header-icon-animation))))
+  (if (not agent-ide-show-header-line)
+      (agent-ide-renderer--stop-header-icon-animation)
+    (setq agent-ide-renderer--header-icon-frame
+          (mod (1+ agent-ide-renderer--header-icon-frame) 4))
+    (let ((has-live-session nil))
+      (dolist (session agent-ide--sessions)
+        (when (and (agent-ide--session-live-p session)
+                   (get-buffer-window (agent-ide-session-buffer session) t))
+          (setq has-live-session t)
+          (agent-ide-renderer--set-header-line session)))
+      (unless has-live-session
+        (agent-ide-renderer--stop-header-icon-animation)))))
 
 (defun agent-ide-renderer--ensure-header-icon-animation ()
   "Start the shared session header icon animation timer when appropriate."
-  (if (and (display-images-p)
+  (if (and agent-ide-show-header-line
+           (display-images-p)
            (seq-some (lambda (session)
                        (and (agent-ide--session-live-p session)
                             (get-buffer-window (agent-ide-session-buffer session) t)))
@@ -1449,6 +1458,13 @@ Use a compact text fallback in terminals and builds without PNG support."
                            #'agent-ide-renderer--advance-header-icon)))
     (agent-ide-renderer--stop-header-icon-animation)))
 
+(defun agent-ide-renderer-refresh-all-headers ()
+  "Apply `agent-ide-show-header-line' to all live session buffers."
+  (dolist (session agent-ide--sessions)
+    (when (agent-ide--session-live-p session)
+      (agent-ide-renderer--set-header-line session t)))
+  (agent-ide-renderer--ensure-header-icon-animation))
+
 (add-hook 'window-configuration-change-hook
           #'agent-ide-renderer--ensure-header-icon-animation)
 
@@ -1460,8 +1476,7 @@ Use a compact text fallback in terminals and builds without PNG support."
       (with-current-buffer buffer
         (agent-ide-renderer-refresh-placeholder session))
       (agent-ide-renderer--ensure-header-icon-animation)
-      (when (fboundp 'agent-ide-sidebar-on-sessions-changed)
-        (agent-ide-sidebar-on-sessions-changed)))))
+      (agent-ide--notify-sessions-changed))))
 
 (defun agent-ide-renderer-initialize-buffer (session)
   "Initialize SESSION transcript buffer."
@@ -2017,8 +2032,7 @@ button contents and COLLAPSED hides the compact body."
           (agent-ide-renderer--put-tool-record
            session key (plist-put record :status status))
           (agent-ide--touch-session session)
-          (when (fboundp 'agent-ide-sidebar-on-sessions-changed)
-            (agent-ide-sidebar-on-sessions-changed)))
+          (agent-ide--notify-sessions-changed))
       (agent-ide-renderer-reset-stream session)
       (with-current-buffer (agent-ide-session-buffer session)
         (let* ((insert-pos (agent-ide-renderer--insert-position session))
@@ -2058,8 +2072,7 @@ button contents and COLLAPSED hides the compact body."
                 (agent-ide-renderer--put-tool-record session key record)))
             (agent-ide-renderer--restore-input-point-marker restore-point))
           (agent-ide--touch-session session)
-          (when (fboundp 'agent-ide-sidebar-on-sessions-changed)
-            (agent-ide-sidebar-on-sessions-changed)))))))
+          (agent-ide--notify-sessions-changed))))))
 
 (defun agent-ide-renderer-insert-permission
     (session key title body options respond-fn)
@@ -2135,8 +2148,7 @@ permission options.  RESPOND-FN receives the chosen option id."
         (agent-ide-renderer--restore-input-point-marker restore-point)
         (agent-ide-renderer--sync-following-window-points session)
         (agent-ide--touch-session session)
-        (when (fboundp 'agent-ide-sidebar-on-sessions-changed)
-          (agent-ide-sidebar-on-sessions-changed))
+        (agent-ide--notify-sessions-changed)
         (message
          (concat "Approval required: C-c C-a allow; "
                  "C-u C-c C-a always; C-c C-d decline; C-c C-p options")))))

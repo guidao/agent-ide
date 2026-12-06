@@ -121,8 +121,7 @@ VALUES marks the current value; DEFAULT is its candidate label."
   "Replace SESSION's complete configuration with OPTIONS."
   (agent-ide--session-metadata-put session :config-options options)
   (agent-ide-renderer-update-header session)
-  (when (fboundp 'agent-ide-sidebar-on-sessions-changed)
-    (agent-ide-sidebar-on-sessions-changed)))
+  (agent-ide--notify-sessions-changed))
 
 (defun agent-ide-config-read-value (option)
   "Read a value for OPTION, marking its current choice."

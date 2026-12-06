@@ -207,6 +207,7 @@
   (save-window-excursion
     (agent-ide-performance-test--session
       (let ((summaries 0)
+            (agent-ide-show-header-line t)
             (agent-ide-renderer--header-icon-timer nil))
         (cl-letf (((symbol-function 'agent-ide-renderer--header-summary)
                    (lambda (_) (cl-incf summaries) "Summary"))

@@ -803,8 +803,7 @@ Called only after a successful load.  Historical messages never run live hooks."
             (when (map-contains-key update (car field))
               (agent-ide--session-metadata-put session (cdr field) (map-elt update (car field)))))
           (agent-ide-renderer-update-header session)
-          (when (fboundp 'agent-ide-sidebar-on-sessions-changed)
-            (agent-ide-sidebar-on-sessions-changed)))
+          (agent-ide--notify-sessions-changed))
          ("current_mode_update"
           (setf (agent-ide-session-modes session) update)
           (agent-ide-renderer-update-header session))

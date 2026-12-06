@@ -20,6 +20,13 @@
 (declare-function agent-ide-yank-region "agent-ide-session" ())
 (declare-function agent-ide-sidebar "agent-ide-sidebar" ())
 (declare-function agent-ide-switch-buffer "agent-ide-session" ())
+(declare-function agent-ide-new-session "agent-ide-session" (&optional directory))
+(declare-function agent-ide-tab-line-setup-buffer "agent-ide-tab-line" ())
+(declare-function agent-ide-tab-line-next "agent-ide-tab-line" (&optional count))
+(declare-function agent-ide-tab-line-previous "agent-ide-tab-line" (&optional count))
+(declare-function agent-ide-tab-line-select-index "agent-ide-tab-line" (index))
+(declare-function agent-ide-tab-line-jump-attention "agent-ide-tab-line" ())
+(declare-function agent-ide-tab-line-close-current "agent-ide-tab-line" ())
 
 (defun agent-ide-session--pending-permission ()
   "Return the current session and its newest pending permission."
@@ -156,6 +163,17 @@ With prefix argument ALWAYS, select the always-allow option."
 (define-key agent-ide-session-mode-map (kbd "C-c C-e") #'agent-ide-answer-question)
 (define-key agent-ide-session-mode-map (kbd "C-c C-f") #'agent-ide-attach-image)
 (define-key agent-ide-session-mode-map (kbd "C-c C-v") #'agent-ide-paste-image)
+(define-key agent-ide-session-mode-map (kbd "C-c [") #'agent-ide-tab-line-previous)
+(define-key agent-ide-session-mode-map (kbd "C-c ]") #'agent-ide-tab-line-next)
+(define-key agent-ide-session-mode-map (kbd "C-c +") #'agent-ide-new-session)
+(define-key agent-ide-session-mode-map (kbd "C-c !") #'agent-ide-tab-line-jump-attention)
+(dotimes (i 9)
+  (let ((index (1+ i)))
+    (define-key agent-ide-session-mode-map
+      (kbd (format "C-c %d" index))
+      (lambda ()
+        (interactive)
+        (agent-ide-tab-line-select-index index)))))
 (define-key agent-ide-session-mode-map [remap delete-backward-char] #'agent-ide-attachment-backspace)
 
 (defvar agent-ide-session-prompt-minor-mode-map
@@ -462,7 +480,9 @@ Full URLs open with `browse-url'; file paths open with `find-file'."
   (add-hook 'completion-at-point-functions
             #'agent-ide-session-mode-completion-at-point
             nil t)
-  (agent-ide-table-enable))
+  (agent-ide-table-enable)
+  (when (fboundp 'agent-ide-tab-line-setup-buffer)
+    (agent-ide-tab-line-setup-buffer)))
 
 (provide 'agent-ide-session-mode)
 

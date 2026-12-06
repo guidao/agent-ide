@@ -213,6 +213,7 @@
       (agent-ide-session-mode)
       (let* ((session (agent-ide-session-mode-test--session))
              (agent-ide--sessions (list session))
+             (agent-ide-show-header-line t)
              (agent-ide-renderer--header-icon-frame 0)
              (agent-ide-renderer--header-icon-timer nil))
 	(setq-local agent-ide--session session)

@@ -85,6 +85,15 @@ PROMPT is delivered with `agent-ide-deliver-prompt'."
   :type '(alist :key-type string :value-type string)
   :group 'agent-ide)
 
+(defcustom agent-ide-show-header-line nil
+  "When non-nil, display the session info header line in session buffers."
+  :type 'boolean
+  :set (lambda (sym val)
+         (set-default sym val)
+         (when (fboundp 'agent-ide-renderer-refresh-all-headers)
+           (agent-ide-renderer-refresh-all-headers)))
+  :group 'agent-ide)
+
 (defcustom agent-ide-header-icon-animation-interval 0.18
   "Seconds between rotations of the Agent IDE icon in session headers.
 Set this to nil or zero to keep the icon stationary."
@@ -114,6 +123,7 @@ is created.  Use `agent-ide-set-model' to switch models interactively."
 (require 'agent-ide-transcript)
 (require 'agent-ide-session)
 (require 'agent-ide-sidebar)
+(require 'agent-ide-tab-line)
 (require 'agent-ide-inline)
 
 (provide 'agent-ide)

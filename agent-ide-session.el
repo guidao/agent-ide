@@ -167,8 +167,7 @@ Allowed values are nil, `vertical', and `horizontal'.")
     (setq agent-ide--sessions (delq session agent-ide--sessions))
     (unless agent-ide--sessions
       (agent-ide-renderer--stop-header-icon-animation))
-    (when (fboundp 'agent-ide-sidebar-on-sessions-changed)
-      (agent-ide-sidebar-on-sessions-changed))))
+    (agent-ide--notify-sessions-changed)))
 
 (defun agent-ide--handle-buffer-killed ()
   "Clean up session for the killed buffer."
@@ -216,6 +215,8 @@ When DEFER-CLIENT is non-nil, restoration will create the ACP client later."
     (agent-ide-renderer--ensure-header-icon-animation)
     (when (fboundp 'agent-ide-sidebar-on-session-created)
       (agent-ide-sidebar-on-session-created session))
+    (when (fboundp 'agent-ide-tab-line-on-session-created)
+      (agent-ide-tab-line-on-session-created session))
     session))
 
 (defun agent-ide--start-session (&optional directory)
