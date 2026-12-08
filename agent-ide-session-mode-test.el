@@ -735,6 +735,15 @@
   (should (eq (lookup-key agent-ide-session-mode-map (kbd "C-c C-p"))
               #'agent-ide-select-permission-option)))
 
+(ert-deftest agent-ide-session-tab-shortcuts-use-meta-brackets ()
+  "Tab navigation uses single-chord M-[ / M-] without legacy C-c [ / C-c ]."
+  (should (eq (lookup-key agent-ide-session-mode-map (kbd "M-["))
+              #'agent-ide-tab-line-previous))
+  (should (eq (lookup-key agent-ide-session-mode-map (kbd "M-]"))
+              #'agent-ide-tab-line-next))
+  (should-not (lookup-key agent-ide-session-mode-map (kbd "C-c [")))
+  (should-not (lookup-key agent-ide-session-mode-map (kbd "C-c ]"))))
+
 (ert-deftest agent-ide-session-approves-pending-permission-without-moving-point ()
   "The approve command chooses allow-once and preserves point."
   (with-temp-buffer
