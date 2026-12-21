@@ -240,9 +240,15 @@ Visible sessions have bold titles."
     line))
 
 (defun agent-ide-sidebar--format-line2 (session)
-  "Return propertized second line for SESSION (model)."
-  (let* ((model (or (agent-ide-renderer--model-label session) "—"))
-         (text (propertize (concat "  " model) 'face 'shadow)))
+  "Return propertized second line for SESSION (backend and model)."
+  (let* ((backend (agent-ide--session-backend session))
+         (model (agent-ide-renderer--model-label session))
+         (meta (cond
+                ((and backend model) (format "%s · %s" backend model))
+                (backend backend)
+                (model model)
+                (t "—")))
+         (text (propertize (concat "  " meta) 'face 'shadow)))
     (add-text-properties
      0 (length text)
      (list 'agent-ide-session session

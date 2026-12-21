@@ -71,11 +71,11 @@ Type your prompt and press `C-c C-m` (or `Return` with a configured binding) to 
 
 | Command | Keybinding | Description |
 |---|---|---|
-| `agent-ide` | — | Open a session for the current project (reuses existing) |
-| `agent-ide-new-session` | `C-u M-x agent-ide` | Start a fresh session, optionally in a different directory |
+| `agent-ide` | — | Open a session for the current project (reuses existing; `C-u` starts a fresh session) |
+| `agent-ide-new-session` | `C-c +` | Start a fresh session (prompts for backend when multiple `agent-ide-backends` are configured; `C-u` also prompts for directory) |
 | `agent-ide-submit` | `C-c RET` | Submit the current prompt |
 | `agent-ide-interrupt` | `C-c C-c` / `C-c C-k` | Stop the agent mid-response |
-| `agent-ide-restart` | `C-c C-r` | Kill and restart the current session |
+| `agent-ide-restart` | `C-c C-r` | Kill and restart the current session (`C-u` chooses another backend) |
 | `agent-ide-resume` | `C-c C-z` | Reconnect a disconnected session, otherwise choose project history; prefix shows all projects |
 | `agent-ide-resume-history` | — | Choose backend sessions via `session/list`; prefix includes all projects |
 | `agent-ide-set-model` | `C-c C-s` | Switch model; prefer standard config options, with legacy fallback |
@@ -276,13 +276,16 @@ All options are under the `agent-ide` customize group (`M-x customize-group RET 
 
 | Option | Default | Description |
 |---|---|---|
-| `agent-ide-command` | `("cursor-agent" "acp")` | The ACP backend command |
+| `agent-ide-command` | `("cursor-agent" "acp")` | The ACP backend command (used when `agent-ide-backends` is `nil`) |
+| `agent-ide-backends` | `nil` | Alist of named ACP backends; when multiple are configured, starting or resuming a session prompts to choose one |
+| `agent-ide-default-backend` | `nil` | Default backend name from `agent-ide-backends` |
 | `agent-ide-environment` | `nil` | Extra environment variables for the agent process |
 | `agent-ide-buffer-name-prefix` | `"agent"` | Session buffer name prefix (e.g. `*agent:myproject*`) |
 | `agent-ide-new-session-split` | `nil` | Where to open new sessions: `nil` (current window), `vertical` (right side), or `horizontal` (bottom) |
 | `agent-ide-select-window-on-open` | `t` | Focus the session window when it opens |
 | `agent-ide-text-file-capabilities` | `t` | Advertise ACP file read/write to the agent |
 | `agent-ide-model` | `nil` | Default model ID applied after session creation |
+| `agent-ide-default-config-options` | `nil` | Alist of `(KEY . VALUE)` ACP config defaults applied after new session creation; supports `id`/`category` matching, candidate value lists, and legacy `modes`/`models` fallback |
 | `agent-ide-mcp-servers` | `[]` | MCP servers passed to `session/new` |
 | `agent-ide-history-request-timeout` | `30` | Seconds to wait for each session discovery request |
 | `agent-ide-prompt-placeholder-text` | `"Tell Agent what to do..."` | Empty-prompt placeholder |
@@ -365,6 +368,37 @@ to remove existing previews from the current session.
 
 Opens each session in a right-side window at 42% width.
 
+### Example: Multiple agent backends
+
+Configure `agent-ide-backends` to switch between multiple ACP backends without editing your config. When more than one backend is configured, starting a new session (`M-x agent-ide`, `M-x agent-ide-new-session`, `C-c +`, tab-line `+`, or `M-x agent-ide-resume` outside a session buffer) prompts you to pick one, remembering your last choice as the default.
+
+```elisp
+(setq agent-ide-backends
+      '(("agy"
+         :command ("agy" "acp"))
+        ("codex"
+         :command ("codex-acp")
+         ;; Optional per-backend overrides (omit to inherit global settings):
+         ;; :environment ("OPENAI_API_KEY=...")
+         ;; :model "o3"
+         ;; :default-config-options (("mode" . "auto"))
+         ;; :mcp-servers []
+         )))
+
+;; Optional: initial default backend in the prompt (also used for non-interactive calls)
+(setq agent-ide-default-backend "agy")
+```
+
+Shorthand entries without a plist are also accepted:
+
+```elisp
+(setq agent-ide-backends
+      '(("agy" "agy" "acp")
+        ("codex" "codex-acp")))
+```
+
+Named backend sessions include the backend name in their buffer name (e.g. `*agent:agy:myproject*`), tab line, sidebar, and header line. `C-c C-r` (`agent-ide-restart`) preserves the current session's backend; `C-u C-c C-r` lets you restart with a different backend.
+
 ### Example: Different agent backends
 
 ```elisp
@@ -377,6 +411,18 @@ Opens each session in a right-side window at 42% width.
 ;; Custom agent with extra env
 (setq agent-ide-command '("my-agent" "--acp")
       agent-ide-environment '("MY_TOKEN=xxx" "DEBUG=1"))
+```
+
+### Example: Default session configuration across ACP backends
+
+```elisp
+;; Apply a single mode default (silently skipped if a backend does not support it)
+(setq agent-ide-default-config-options '(("mode" . "auto")))
+
+;; Or provide ordered candidate values for multiple ACP backends
+(setq agent-ide-default-config-options
+      '(("mode" . ("auto" "acceptEdits" "agent"))
+        ("thought_level" . ("high" "medium"))))
 ```
 
 ### Example: MCP servers

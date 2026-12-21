@@ -20,8 +20,55 @@
 ;;;###autoload
 (defcustom agent-ide-command '("cursor-agent" "acp")
   "Command used to start the agent ACP backend.
-The first element is the executable and the rest are arguments."
+The first element is the executable and the rest are arguments.
+Used when `agent-ide-backends' is nil."
   :type '(repeat string)
+  :group 'agent-ide)
+
+;;;###autoload
+(defcustom agent-ide-backends nil
+  "Named ACP backend configurations.
+Each entry is (NAME . SPEC), where NAME is a backend name string (or
+symbol) and SPEC is either a plist of backend options or a command list
+of strings.
+
+Supported plist keys:
+- `:command' (required): list of strings (executable and arguments).
+- `:environment': extra environment variables (inherits
+  `agent-ide-environment' when omitted).
+- `:mcp-servers': ACP MCP servers (inherits `agent-ide-mcp-servers'
+  when omitted).
+- `:model': default model ID (inherits `agent-ide-model' when omitted;
+  set explicitly to nil to disable a global `agent-ide-model' for this
+  backend).
+- `:default-config-options': default ACP config options alist (inherits
+  `agent-ide-default-config-options' when omitted).
+
+When nil, Agent IDE uses `agent-ide-command' directly without prompting.
+When one backend is configured, it is used automatically.
+When multiple backends are configured, starting a new session prompts
+for a backend."
+  :type '(alist :key-type (string :tag "Backend name")
+                :value-type
+                (choice
+                 (plist :tag "Backend options"
+                        :key-type (choice (const :tag "Command" :command)
+                                          (const :tag "Environment" :environment)
+                                          (const :tag "MCP servers" :mcp-servers)
+                                          (const :tag "Model" :model)
+                                          (const :tag "Default config options" :default-config-options))
+                        :value-type sexp)
+                 (repeat :tag "Command" string)))
+  :group 'agent-ide)
+
+;;;###autoload
+(defcustom agent-ide-default-backend nil
+  "Default backend name from `agent-ide-backends'.
+Used as the initial default when prompting for a backend and as the
+fallback for non-interactive callers.  When nil, defaults to the most
+recently used backend or the first entry in `agent-ide-backends'."
+  :type '(choice (const :tag "First or last used" nil)
+                 (string :tag "Backend name"))
   :group 'agent-ide)
 
 ;;;###autoload
@@ -108,6 +155,33 @@ When non-nil, the model is applied immediately after each new session
 is created.  Use `agent-ide-set-model' to switch models interactively."
   :type '(choice (const :tag "Agent default" nil)
                  (string :tag "Model ID"))
+  :group 'agent-ide)
+
+;;;###autoload
+(defcustom agent-ide-default-config-options nil
+  "Default ACP session configuration options applied after session creation.
+Each entry is a cons cell (KEY . VALUE) applied in order once a new
+session is ready (never when restoring an existing session).
+
+KEY is a string matched against each backend config option's `id' first,
+then its `category' (for example, \"mode\", \"model\", or
+\"thought_level\").  When a backend does not expose a matching
+`configOptions' entry for \"mode\" or \"model\", legacy `modes'
+(`session/set_mode') and `models' (`session/set_model') are used as
+fallbacks.
+
+For select options, VALUE may be a single value string (e.g. \"auto\")
+or a list of candidate value strings in preference order (e.g.
+(\"auto\" \"accept-edits\" \"agent\")); the first value offered by the
+backend is applied.  For boolean options, VALUE may be t, nil, or :false.
+
+Options or values not supported by the active backend, or already equal
+to the current value, are silently skipped."
+  :type '(alist :key-type (string :tag "Config ID or category")
+                :value-type (choice (string :tag "Value")
+                                    (repeat :tag "Preferred values" string)
+                                    (boolean :tag "Boolean")
+                                    (const :tag "JSON false" :false)))
   :group 'agent-ide)
 
 ;;;###autoload

@@ -130,11 +130,49 @@ Called with (SESSION ERROR) after status is set to idle.")
                     (or (map-elt error 'message)
 			(format "%S" error)))))))
 
-(defun agent-ide-protocol-set-model (session model-id &optional silent)
+(defun agent-ide-protocol-set-mode (session mode-id &optional silent on-complete)
+  "Send `session/set_mode' for SESSION with MODE-ID.
+When SILENT is non-nil, suppress status and error messages.
+When ON-COMPLETE is non-nil, call it after the request finishes."
+  (if-let* ((config (agent-ide-config-category session "mode")))
+      (if (and silent (not (agent-ide-config--resolve-value config mode-id)))
+          (when on-complete (funcall on-complete))
+        (agent-ide-config-set session (map-elt config 'id) mode-id silent on-complete))
+    (agent-ide--assert-ready session)
+    (agent-ide-protocol-send-request
+     session
+     `((:method . "session/set_mode")
+       (:params . ((sessionId . ,(agent-ide-session-acp-session-id session))
+                   (modeId . ,mode-id))))
+     :on-success (lambda (_response)
+                   (let ((modes (agent-ide-session-modes session)))
+                     (when (listp modes)
+                       (setf (agent-ide-session-modes session)
+                             (cons (cons 'currentModeId mode-id)
+                                   (cl-remove 'currentModeId modes
+                                              :key #'car :test #'eq)))))
+                   (agent-ide-renderer-update-header session)
+                   (unless silent
+                     (agent-ide-renderer-append-status
+                      session
+                      (format "Mode set: %s" mode-id)))
+                   (when on-complete (funcall on-complete)))
+     :on-failure (lambda (error)
+                   (unless silent
+                     (agent-ide-renderer-append-error
+                      session
+                      (or (map-elt error 'message)
+                          (format "set_mode failed: %S" error))))
+                   (when on-complete (funcall on-complete))))))
+
+(defun agent-ide-protocol-set-model (session model-id &optional silent on-complete)
   "Send `session/set_model' for SESSION with MODEL-ID.
-When SILENT is non-nil, suppress status messages."
+When SILENT is non-nil, suppress status and error messages.
+When ON-COMPLETE is non-nil, call it after the request finishes."
   (if-let* ((config (agent-ide-config-category session "model")))
-      (agent-ide-config-set session (map-elt config 'id) model-id)
+      (if (and silent (not (agent-ide-config--resolve-value config model-id)))
+          (when on-complete (funcall on-complete))
+        (agent-ide-config-set session (map-elt config 'id) model-id silent on-complete))
     (agent-ide--assert-ready session)
     (agent-ide-protocol-send-request
      session
@@ -153,13 +191,15 @@ When SILENT is non-nil, suppress status messages."
                    (unless silent
                      (agent-ide-renderer-append-status
                       session
-                      (format "Model set: %s" model-id))))
+                      (format "Model set: %s" model-id)))
+                   (when on-complete (funcall on-complete)))
      :on-failure (lambda (error)
                    (unless silent
                      (agent-ide-renderer-append-error
                       session
                       (or (map-elt error 'message)
-                          (format "set_model failed: %S" error))))))))
+                          (format "set_model failed: %S" error))))
+                   (when on-complete (funcall on-complete))))))
 
 (defun agent-ide-protocol-new-session (session)
   "Create a new ACP session for SESSION."
@@ -185,10 +225,28 @@ When SILENT is non-nil, suppress status messages."
                  (agent-ide-renderer-append-status session "Ready.")
                  (unless (agent-ide-renderer-input-active-p session)
                    (agent-ide-renderer-create-prompt session))
-                 ;; Apply default model after session is ready.
-                 (when agent-ide-model
-                   (agent-ide-protocol-set-model
-                    session agent-ide-model 'silent)))
+                 ;; Apply default model and config options after session is ready.
+                 (let* ((defaults (if (agent-ide--session-metadata-contains-p
+                                       session :default-config-options)
+                                      (agent-ide--session-metadata-get
+                                       session :default-config-options)
+                                    agent-ide-default-config-options))
+                        (model (if (agent-ide--session-metadata-contains-p session :model)
+                                   (agent-ide--session-metadata-get session :model)
+                                 agent-ide-model))
+                        (model-config (agent-ide-config-category session "model"))
+                        (model-overridden
+                         (or (assoc "model" defaults)
+                             (and model-config
+                                  (assoc (map-elt model-config 'id) defaults)))))
+                   (if (and model (not model-overridden))
+                       (agent-ide-protocol-set-model
+                        session model 'silent
+                        (when defaults
+                          (lambda ()
+                            (agent-ide-config-apply-defaults session defaults))))
+                     (when defaults
+                       (agent-ide-config-apply-defaults session defaults)))))
    :on-failure (lambda (error)
                  (agent-ide--set-status session "failed")
                  (agent-ide-renderer-update-header session)

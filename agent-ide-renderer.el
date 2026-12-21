@@ -1340,7 +1340,8 @@ Prefers ACP `usage_update' `size', then legacy context-window fields."
 
 (defun agent-ide-renderer--header-summary (session)
   "Return header summary text for SESSION."
-  (let* ((model-label (agent-ide-renderer--model-label session))
+  (let* ((backend (agent-ide--session-backend session))
+         (model-label (agent-ide-renderer--model-label session))
          (usage (or (agent-ide--session-metadata-get session :context-usage)
                     (agent-ide-session-usage session)))
          (context-str
@@ -1350,6 +1351,8 @@ Prefers ACP `usage_update' `size', then legacy context-window fields."
                    default-directory)))
          (sep (propertize " · " 'face 'agent-ide-header-separator-face))
          (parts nil))
+    (when backend
+      (push (propertize backend 'face 'agent-ide-header-model-face) parts))
     (when model-label
       (push (propertize model-label 'face 'agent-ide-header-model-face) parts))
     (when dir

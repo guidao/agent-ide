@@ -7,7 +7,12 @@
 
 (declare-function agent-ide-renderer-update-header "agent-ide-renderer" (session))
 (declare-function agent-ide-protocol-send-request "agent-ide-protocol" (session request &rest callbacks))
+(declare-function agent-ide-protocol-set-mode "agent-ide-protocol" (session mode-id &optional silent on-complete))
+(declare-function agent-ide-protocol-set-model "agent-ide-protocol" (session model-id &optional silent on-complete))
 (declare-function agent-ide--find-session-for-buffer "agent-ide-session" ())
+
+(defvar agent-ide-default-config-options nil
+  "Default ACP session configuration options applied after session creation.")
 
 (defun agent-ide-config-options (session)
   "Return SESSION's supported configuration options in backend order."
@@ -18,6 +23,12 @@
   "Return the first option in SESSION with CATEGORY."
   (seq-find (lambda (option) (equal (map-elt option 'category) category))
             (agent-ide-config-options session)))
+
+(defun agent-ide-config-find (session key)
+  "Return the option in SESSION matching KEY by `id' first, then `category'."
+  (or (seq-find (lambda (option) (equal (map-elt option 'id) key))
+                (agent-ide-config-options session))
+      (agent-ide-config-category session key)))
 
 (defun agent-ide-config--text (text)
   "Return TEXT as a compact single-line label."
@@ -131,11 +142,92 @@ VALUES marks the current value; DEFAULT is its candidate label."
     (agent-ide-config--read (format "%s: " (agent-ide-config--text (map-elt option 'name)))
                             rows t (plist-get current :label))))
 
-(defun agent-ide-config-set (session config-id value)
-  "Set SESSION's CONFIG-ID to VALUE; adopt the backend's complete response."
-  (unless (and (agent-ide-session-initialized session)
-               (member (agent-ide-session-status session) '("idle" "running"))
-               (agent-ide-session-acp-session-id session))
+(defun agent-ide-config--session-ready-p (session)
+  "Return non-nil when SESSION is live and ready for configuration requests."
+  (and (buffer-live-p (agent-ide-session-buffer session))
+       (agent-ide-session-initialized session)
+       (member (agent-ide-session-status session) '("idle" "running"))
+       (agent-ide-session-acp-session-id session)))
+
+(defun agent-ide-config--candidate-strings (value)
+  "Return ordered candidate strings extracted from VALUE."
+  (cond
+   ((stringp value) (list value))
+   ((listp value) (seq-filter #'stringp value))
+   (t nil)))
+
+(defun agent-ide-config--resolve-value (option value)
+  "Resolve VALUE against OPTION.
+Return (t . RESOLVED-VALUE) if valid for OPTION, or nil otherwise."
+  (if (equal (map-elt option 'type) "boolean")
+      (when (memq value '(t nil :false))
+        (cons t (if (eq value t) t :false)))
+    (let ((available (mapcar #'cdr (agent-ide-config-choices option))))
+      (when-let* ((matched (seq-find (lambda (candidate) (member candidate available))
+                                     (agent-ide-config--candidate-strings value))))
+        (cons t matched)))))
+
+(defun agent-ide-config--current-p (option resolved)
+  "Return non-nil when OPTION already has RESOLVED as its current value."
+  (if (equal (map-elt option 'type) "boolean")
+      (eq (eq resolved t) (eq t (map-elt option 'currentValue)))
+    (equal resolved (map-elt option 'currentValue))))
+
+(defun agent-ide-config--legacy-entries (container keys)
+  "Return sequence of entries from CONTAINER under the first present key in KEYS."
+  (when (listp container)
+    (catch 'found
+      (dolist (key keys)
+        (when (map-contains-key container key)
+          (throw 'found (append (map-elt container key) nil)))))))
+
+(defun agent-ide-config--entry-id (entry keys)
+  "Return string identifier from ENTRY under the first present key in KEYS."
+  (when (listp entry)
+    (catch 'found
+      (dolist (key keys)
+        (let ((val (map-elt entry key)))
+          (when (stringp val)
+            (throw 'found val)))))))
+
+(defun agent-ide-config--legacy-mode-value (session value)
+  "Resolve VALUE against SESSION's legacy `modes' metadata.
+Return (t . MODE-ID) when supported and not already active, or nil."
+  (let* ((modes (agent-ide-session-modes session))
+         (current (and (listp modes)
+                       (or (map-elt modes 'currentModeId)
+                           (map-elt modes 'current_mode_id))))
+         (entries (agent-ide-config--legacy-entries modes '(availableModes modes)))
+         (available (delq nil (mapcar (lambda (entry)
+                                        (agent-ide-config--entry-id entry '(id modeId)))
+                                      entries)))
+         (matched (seq-find (lambda (candidate) (member candidate available))
+                            (agent-ide-config--candidate-strings value))))
+    (when (and matched (not (equal matched current)))
+      (cons t matched))))
+
+(defun agent-ide-config--legacy-model-value (session value)
+  "Resolve VALUE against SESSION's legacy `models' metadata.
+Return (t . MODEL-ID) when supported and not already active, or nil."
+  (let* ((models (agent-ide-session-models session))
+         (current (and (listp models)
+                       (or (map-elt models 'currentModelId)
+                           (map-elt models 'current_model_id))))
+         (entries (agent-ide-config--legacy-entries models '(availableModels models data)))
+         (available (delq nil (mapcar (lambda (entry)
+                                        (agent-ide-config--entry-id entry '(modelId id model)))
+                                      entries)))
+         (matched (seq-find (lambda (candidate) (member candidate available))
+                            (agent-ide-config--candidate-strings value))))
+    (when (and matched (not (equal matched current)))
+      (cons t matched))))
+
+(defun agent-ide-config-set (session config-id value &optional silent on-complete)
+  "Set SESSION's CONFIG-ID to VALUE; adopt the backend's complete response.
+When SILENT is non-nil, suppress backend error messages in the transcript.
+When ON-COMPLETE is non-nil, call it with no arguments after the request
+finishes (whether it succeeds or fails)."
+  (unless (agent-ide-config--session-ready-p session)
     (user-error "Session is not connected and ready for configuration"))
   (let* ((option (seq-find (lambda (o) (equal config-id (map-elt o 'id)))
                            (agent-ide-config-options session)))
@@ -144,7 +236,8 @@ VALUES marks the current value; DEFAULT is its candidate label."
     (unless (if boolean (memq value '(t nil :false))
               (rassoc value (agent-ide-config-choices option)))
       (user-error "Invalid value for %s" config-id))
-    (agent-ide-protocol-send-request
+    (apply
+     #'agent-ide-protocol-send-request
      session
      `((:method . "session/set_config_option")
        (:params . ((sessionId . ,(agent-ide-session-acp-session-id session))
@@ -153,7 +246,55 @@ VALUES marks the current value; DEFAULT is its candidate label."
                    (value . ,(if boolean (if (eq value t) t :false) value)))))
      :on-success (lambda (response)
                    (when (map-contains-key response 'configOptions)
-                     (agent-ide-config-update session (map-elt response 'configOptions)))))))
+                     (agent-ide-config-update session (map-elt response 'configOptions)))
+                   (when on-complete (funcall on-complete)))
+     (when (or silent on-complete)
+       (list :on-failure
+             (lambda (error)
+               (unless silent
+                 (when (fboundp 'agent-ide-renderer-append-error)
+                   (agent-ide-renderer-append-error
+                    session (or (map-elt error 'message) (format "%S" error)))))
+               (when on-complete (funcall on-complete))))))))
+
+(defun agent-ide-config-apply-defaults (session &optional defaults)
+  "Apply DEFAULTS sequentially to SESSION, silently skipping unsupported items.
+DEFAULTS defaults to `agent-ide-default-config-options'.  Each entry is
+re-evaluated against the latest backend `configOptions' after earlier
+entries finish, so dependent options (such as model followed by
+thought_level) see updated choices."
+  (let ((entries (if defaults defaults agent-ide-default-config-options)))
+    (agent-ide-config--apply-next session entries)))
+
+(defun agent-ide-config--apply-next (session entries)
+  "Apply the next applicable entry in ENTRIES to SESSION."
+  (when (and entries (agent-ide-config--session-ready-p session))
+    (let* ((entry (car entries))
+           (rest (cdr entries))
+           (key (and (consp entry) (car entry)))
+           (value (and (consp entry) (cdr entry)))
+           (next (lambda () (agent-ide-config--apply-next session rest)))
+           (dispatched nil))
+      (when (stringp key)
+        (let ((option (agent-ide-config-find session key)))
+          (cond
+           (option
+            (when-let* ((resolved (agent-ide-config--resolve-value option value)))
+              (unless (agent-ide-config--current-p option (cdr resolved))
+                (setq dispatched t)
+                (agent-ide-config-set session (map-elt option 'id) (cdr resolved) t next))))
+           ((and (equal key "mode")
+                 (fboundp 'agent-ide-protocol-set-mode))
+            (when-let* ((resolved (agent-ide-config--legacy-mode-value session value)))
+              (setq dispatched t)
+              (agent-ide-protocol-set-mode session (cdr resolved) t next)))
+           ((and (equal key "model")
+                 (fboundp 'agent-ide-protocol-set-model))
+            (when-let* ((resolved (agent-ide-config--legacy-model-value session value)))
+              (setq dispatched t)
+              (agent-ide-protocol-set-model session (cdr resolved) t next))))))
+      (unless dispatched
+        (agent-ide-config--apply-next session rest)))))
 
 ;;;###autoload
 (defun agent-ide-set-config ()

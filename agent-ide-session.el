@@ -24,6 +24,16 @@
   "Command used to start the agent ACP backend.
 The first element is the executable and the rest are arguments.")
 
+(defvar agent-ide-backends nil
+  "Named ACP backend configurations.
+See `agent-ide-backends' in `agent-ide.el' for the format.")
+
+(defvar agent-ide-default-backend nil
+  "Default backend name from `agent-ide-backends'.")
+
+(defvar agent-ide--last-backend nil
+  "Name of the most recently chosen backend from `agent-ide-backends'.")
+
 (defvar agent-ide-environment nil
   "Environment variables added when starting `agent-ide-command'.")
 
@@ -33,6 +43,150 @@ Allowed values are nil, `vertical', and `horizontal'.")
 
 (defvar agent-ide-select-window-on-open t
   "Whether opening a Agent IDE buffer selects its window.")
+
+(defun agent-ide--backend-name-string (name)
+  "Normalize backend NAME (string or symbol) to a string."
+  (cond
+   ((stringp name) name)
+   ((symbolp name) (symbol-name name))
+   (t (user-error "Invalid backend name: %S" name))))
+
+(defun agent-ide--backend-spec-plist (spec)
+  "Convert backend SPEC (plist or command list) into a plist."
+  (cond
+   ((and (listp spec) (keywordp (car spec))) spec)
+   ((and (listp spec) spec (cl-every #'stringp spec))
+    (list :command spec))
+   (t (user-error "Invalid backend specification: %S" spec))))
+
+(defun agent-ide--normalize-backend (name spec)
+  "Normalize backend NAME and SPEC into a resolved backend config plist."
+  (let* ((name-str (agent-ide--backend-name-string name))
+         (plist (agent-ide--backend-spec-plist spec))
+         (command (plist-get plist :command)))
+    (unless (and (listp command) command (cl-every #'stringp command))
+      (user-error "Backend %s must define a non-empty :command list of strings" name-str))
+    (append
+     (list :backend name-str
+           :command (copy-tree command)
+           :environment (copy-tree (if (plist-member plist :environment)
+                                       (plist-get plist :environment)
+                                     agent-ide-environment))
+           :mcp-servers (copy-tree (if (plist-member plist :mcp-servers)
+                                       (plist-get plist :mcp-servers)
+                                     agent-ide-mcp-servers)
+                                   t))
+     (when (plist-member plist :model)
+       (list :model (plist-get plist :model)))
+     (when (plist-member plist :default-config-options)
+       (list :default-config-options
+             (copy-tree (plist-get plist :default-config-options)))))))
+
+(defun agent-ide--find-backend (name)
+  "Return the resolved backend config for NAME in `agent-ide-backends'."
+  (let* ((target (agent-ide--backend-name-string name))
+         (entry (cl-find-if
+                 (lambda (item)
+                   (and (consp item)
+                        (string= (agent-ide--backend-name-string (car item)) target)))
+                 agent-ide-backends)))
+    (unless entry
+      (user-error "Unknown Agent IDE backend: %s" target))
+    (agent-ide--normalize-backend (car entry) (cdr entry))))
+
+(defun agent-ide--default-backend-config ()
+  "Return the default resolved backend config.
+Uses `agent-ide-backends' when non-nil, otherwise `agent-ide-command'."
+  (if agent-ide-backends
+      (if agent-ide-default-backend
+          (agent-ide--find-backend agent-ide-default-backend)
+        (agent-ide--normalize-backend (caar agent-ide-backends)
+                                      (cdar agent-ide-backends)))
+    (list :backend nil
+          :command (copy-tree agent-ide-command)
+          :environment (copy-tree agent-ide-environment)
+          :mcp-servers (copy-tree agent-ide-mcp-servers t))))
+
+(defun agent-ide--session-backend-config (session)
+  "Return a resolved backend config plist extracted from SESSION metadata."
+  (append
+   (list :backend (agent-ide--session-backend session)
+         :command (copy-tree (agent-ide--session-metadata-get session :command))
+         :environment (copy-tree (agent-ide--session-metadata-get session :environment))
+         :mcp-servers (copy-tree (agent-ide--session-metadata-get session :mcp-servers) t))
+   (when (agent-ide--session-metadata-contains-p session :model)
+     (list :model (agent-ide--session-metadata-get session :model)))
+   (when (agent-ide--session-metadata-contains-p session :default-config-options)
+     (list :default-config-options
+           (copy-tree (agent-ide--session-metadata-get session :default-config-options))))))
+
+(defun agent-ide--backend-command-summary (spec)
+  "Return a display string summarizing the command in backend SPEC."
+  (let* ((plist (ignore-errors (agent-ide--backend-spec-plist spec)))
+         (command (plist-get plist :command)))
+    (if (and (listp command) (cl-every #'stringp command))
+        (string-join command " ")
+      "")))
+
+(defun agent-ide--read-backend (&optional prompt)
+  "Prompt for a backend from `agent-ide-backends' when multiple are configured.
+Return a resolved backend config plist.  When `agent-ide-backends' is
+nil or has a single entry, return its resolved config without prompting."
+  (cond
+   ((null agent-ide-backends)
+    (agent-ide--default-backend-config))
+   ((null (cdr agent-ide-backends))
+    (agent-ide--normalize-backend (caar agent-ide-backends)
+                                  (cdar agent-ide-backends)))
+   (t
+    (let* ((rows (mapcar (lambda (entry)
+                           (let ((name (agent-ide--backend-name-string (car entry))))
+                             (cons name (agent-ide--backend-command-summary (cdr entry)))))
+                         agent-ide-backends))
+           (names (mapcar #'car rows))
+           (max-width (apply #'max 0 (mapcar (lambda (n) (string-width n)) names)))
+           (default (or (and agent-ide--last-backend
+                             (member agent-ide--last-backend names)
+                             agent-ide--last-backend)
+                        (and agent-ide-default-backend
+                             (let ((def (agent-ide--backend-name-string agent-ide-default-backend)))
+                               (and (member def names) def)))
+                        (car names)))
+           (metadata
+            `((category . agent-ide-backend)
+              (display-sort-function . identity)
+              (cycle-sort-function . identity)
+              (annotation-function
+               . ,(lambda (candidate)
+                    (when-let* ((cmd (cdr (assoc candidate rows)))
+                                ((not (string-empty-p cmd))))
+                      (concat (make-string (+ 2 (max 0 (- max-width (string-width candidate)))) ?\s)
+                              (propertize cmd 'face 'shadow)))))))
+           (table (lambda (string predicate action)
+                    (if (eq action 'metadata)
+                        (cons 'metadata metadata)
+                      (complete-with-action action names string predicate))))
+           (choice (completing-read (format-prompt (or prompt "Agent backend") default)
+                                    table nil t nil nil default)))
+      (setq agent-ide--last-backend choice)
+      (agent-ide--find-backend choice)))))
+
+(defun agent-ide--resolve-backend (&optional backend prompt)
+  "Resolve BACKEND into a normalized backend config plist.
+BACKEND may be a resolved plist (containing `:command'), a backend name
+string or symbol, t to prompt via `agent-ide--read-backend', or nil to
+use the default backend configuration."
+  (cond
+   ((and (listp backend) (plist-member backend :command))
+    backend)
+   ((eq backend t)
+    (agent-ide--read-backend prompt))
+   ((or (stringp backend) (symbolp backend))
+    (if backend
+        (agent-ide--find-backend backend)
+      (agent-ide--default-backend-config)))
+   (t
+    (user-error "Invalid backend: %S" backend))))
 
 (defun agent-ide--make-client (session)
   "Create an ACP client for SESSION."
@@ -125,8 +279,11 @@ Allowed values are nil, `vertical', and `horizontal'.")
      (dolist (action `(("Retry" . ,(lambda () (agent-ide--resume-session session)))
                        ("Choose session" . ,(lambda () (agent-ide-resume-history)))
                        ("New session" . ,(lambda ()
-                                           (agent-ide-new-session
-                                            (agent-ide-session-directory session))))))
+                                           (agent-ide--start-session
+                                            (agent-ide-session-directory session)
+                                            (if (> (length agent-ide-backends) 1)
+                                                (agent-ide--read-backend "Agent backend")
+                                              (agent-ide--session-backend-config session)))))))
        (let ((fn (cdr action)))
          (insert-text-button (car action) 'follow-link t
                              'action (lambda (_button) (funcall fn)))
@@ -181,14 +338,19 @@ Allowed values are nil, `vertical', and `horizontal'.")
 
 (add-hook 'kill-emacs-hook #'agent-ide--cleanup-all-sessions)
 
-(defun agent-ide--create-session (&optional directory defer-client)
+(defun agent-ide--create-session (&optional directory defer-client backend)
   "Create an Agent IDE session for DIRECTORY.
-When DEFER-CLIENT is non-nil, restoration will create the ACP client later."
-  (let* ((working-dir (file-name-as-directory
+When DEFER-CLIENT is non-nil, restoration will create the ACP client later.
+BACKEND may be a backend name from `agent-ide-backends', a resolved
+backend config plist, t to prompt interactively, or nil to use the
+default backend (or `agent-ide-command' when `agent-ide-backends' is nil)."
+  (let* ((config (agent-ide--resolve-backend backend))
+         (backend-name (plist-get config :backend))
+         (working-dir (file-name-as-directory
                        (expand-file-name
                         (or directory (agent-ide--working-directory)))))
          (buffer (get-buffer-create
-                  (agent-ide--session-buffer-name working-dir)))
+                  (agent-ide--session-buffer-name working-dir backend-name)))
          (session (agent-ide--make-session
                    :directory working-dir
                    :buffer buffer
@@ -197,9 +359,17 @@ When DEFER-CLIENT is non-nil, restoration will create the ACP client later."
                    :tool-calls (make-hash-table :test 'equal)
                    :prompt-history nil
                    :prompt-history-index nil)))
-    (agent-ide--session-metadata-put session :command (copy-tree agent-ide-command))
-    (agent-ide--session-metadata-put session :environment (copy-tree agent-ide-environment))
-    (agent-ide--session-metadata-put session :mcp-servers (copy-tree agent-ide-mcp-servers t))
+    (when (and (stringp backend-name) (not (string-empty-p backend-name)))
+      (agent-ide--session-metadata-put session :backend backend-name))
+    (agent-ide--session-metadata-put session :command (copy-tree (plist-get config :command)))
+    (agent-ide--session-metadata-put session :environment (copy-tree (plist-get config :environment)))
+    (agent-ide--session-metadata-put session :mcp-servers (copy-tree (plist-get config :mcp-servers) t))
+    (when (plist-member config :model)
+      (agent-ide--session-metadata-put session :model (plist-get config :model)))
+    (when (plist-member config :default-config-options)
+      (agent-ide--session-metadata-put
+       session :default-config-options
+       (copy-tree (plist-get config :default-config-options))))
     (with-current-buffer buffer
       (agent-ide-session-mode)
       (setq-local default-directory working-dir)
@@ -219,9 +389,9 @@ When DEFER-CLIENT is non-nil, restoration will create the ACP client later."
       (agent-ide-tab-line-on-session-created session))
     session))
 
-(defun agent-ide--start-session (&optional directory)
-  "Start a Agent IDE session for DIRECTORY."
-  (let ((session (agent-ide--create-session directory)))
+(defun agent-ide--start-session (&optional directory backend)
+  "Start an Agent IDE session for DIRECTORY using BACKEND."
+  (let ((session (agent-ide--create-session directory nil backend)))
     (agent-ide--display-buffer (agent-ide-session-buffer session))
     (agent-ide-protocol-initialize
      session
@@ -230,13 +400,16 @@ When DEFER-CLIENT is non-nil, restoration will create the ACP client later."
     session))
 
 ;;;###autoload
-(defun agent-ide-new-session (&optional directory)
+(defun agent-ide-new-session (&optional directory backend)
   "Start a new Agent IDE session.
-With prefix argument, prompt for DIRECTORY."
+With prefix argument, prompt for DIRECTORY.
+When multiple entries are configured in `agent-ide-backends', prompt
+for BACKEND interactively unless BACKEND is provided."
   (interactive
    (list (when current-prefix-arg
-           (read-directory-name "Agent IDE directory: "))))
-  (agent-ide--start-session directory))
+           (read-directory-name "Agent IDE directory: "))
+         (agent-ide--read-backend "Agent backend")))
+  (agent-ide--start-session directory backend))
 
 (defun agent-ide--sessions-in-directory (directory)
   "Return open sessions whose working directory is DIRECTORY."
@@ -249,14 +422,20 @@ With prefix argument, prompt for DIRECTORY."
      agent-ide--sessions)))
 
 ;;;###autoload
-(defun agent-ide ()
-  "Open a Agent IDE session for the current project."
-  (interactive)
+(defun agent-ide (&optional new-session)
+  "Open an Agent IDE session for the current project.
+With prefix argument NEW-SESSION, start a fresh session instead of
+reusing an existing one for the current project."
+  (interactive "P")
   (let* ((directory (agent-ide--working-directory))
-         (session (car (agent-ide--sessions-in-directory directory))))
+         (session (unless new-session
+                    (car (agent-ide--sessions-in-directory directory)))))
     (if session
         (agent-ide--display-buffer (agent-ide-session-buffer session))
-      (agent-ide--start-session directory))))
+      (agent-ide--start-session
+       directory
+       (when (called-interactively-p 'any)
+         (agent-ide--read-backend "Agent backend"))))))
 
 ;;;###autoload
 (defun agent-ide-switch-buffer ()
@@ -339,17 +518,23 @@ Creates a fresh editable prompt.  Does not send to the agent."
     (agent-ide-protocol-cancel session)))
 
 ;;;###autoload
-(defun agent-ide-restart ()
-  "Restart the current Agent IDE session."
-  (interactive)
+(defun agent-ide-restart (&optional choose-backend)
+  "Restart the current Agent IDE session.
+Preserve the session's backend configuration by default.  With prefix
+argument CHOOSE-BACKEND, prompt to choose a backend from
+`agent-ide-backends'."
+  (interactive "P")
   (let* ((session (or (agent-ide--session-for-buffer)
                       (user-error "No Agent IDE session")))
          (directory (agent-ide-session-directory session))
-         (buffer (agent-ide-session-buffer session)))
+         (buffer (agent-ide-session-buffer session))
+         (backend (if choose-backend
+                      (agent-ide--read-backend "Restart with backend")
+                    (agent-ide--session-backend-config session))))
     (agent-ide--cleanup-session session)
     (when (buffer-live-p buffer)
       (kill-buffer buffer))
-    (agent-ide--start-session directory)))
+    (agent-ide--start-session directory backend)))
 
 (defun agent-ide--resume-session (session &optional force)
   "Reconnect SESSION in its existing buffer, preserving the current draft.
@@ -398,25 +583,34 @@ Keep the session ID, transcript and draft.  Never interrupt an active turn."
   (agent-ide--cleanup-dead-sessions)
   (let* ((id (map-elt entry 'sessionId))
          (directory (file-name-as-directory (expand-file-name (map-elt entry 'cwd))))
-         (agent-ide-command (map-elt entry 'command))
-         (agent-ide-environment (map-elt entry 'environment))
-         (agent-ide-mcp-servers (map-elt entry 'mcpServers))
+         (command (map-elt entry 'command))
+         (environment (map-elt entry 'environment))
+         (mcp-servers (map-elt entry 'mcpServers))
+         (backend-config
+          (append (list :backend (map-elt entry 'backend)
+                        :command command
+                        :environment environment
+                        :mcp-servers mcp-servers)
+                  (when (map-contains-key entry 'model)
+                    (list :model (map-elt entry 'model)))
+                  (when (map-contains-key entry 'defaultConfigOptions)
+                    (list :default-config-options (map-elt entry 'defaultConfigOptions)))))
          (existing
           (cl-find-if
            (lambda (session)
              (and (equal id (agent-ide-session-acp-session-id session))
                   (equal (file-truename directory)
                          (file-truename (agent-ide-session-directory session)))
-                  (equal agent-ide-command
+                  (equal command
                          (agent-ide--session-metadata-get session :command))
-                  (equal agent-ide-environment
+                  (equal environment
                          (agent-ide--session-metadata-get session :environment))))
            agent-ide--sessions)))
-    (unless agent-ide-command
+    (unless command
       (user-error "Missing backend command for selected session"))
     (unless (file-directory-p directory)
       (user-error "Session directory no longer exists: %s" directory))
-    (let ((session (or existing (agent-ide--create-session directory t))))
+    (let ((session (or existing (agent-ide--create-session directory t backend-config))))
       (agent-ide--session-metadata-put session :title (map-elt entry 'title))
       (agent-ide--session-metadata-put session :updated-at (map-elt entry 'updatedAt))
       (agent-ide-renderer-update-header session)
@@ -431,21 +625,24 @@ Keep the session ID, transcript and draft.  Never interrupt an active turn."
       session)))
 
 ;;;###autoload
-(defun agent-ide-resume-history (&optional all-projects directory source-session)
+(defun agent-ide-resume-history (&optional all-projects directory source-session backend)
   "Choose backend history for DIRECTORY or this project, newest first.
 A prefix uses ALL-PROJECTS.  Use SOURCE-SESSION's backend configuration,
-or the current session's configuration, otherwise `agent-ide-command'."
+or the current session's configuration.  Otherwise use BACKEND (prompting
+interactively when multiple `agent-ide-backends' are configured), falling
+back to `agent-ide-command'."
   (interactive "P")
   (let* ((source (or source-session (agent-ide--session-for-buffer)))
-         (command (copy-tree (if source
-                                 (agent-ide--session-metadata-get source :command)
-                               agent-ide-command)))
-         (environment (copy-tree (if source
-                                     (agent-ide--session-metadata-get source :environment)
-                                   agent-ide-environment)))
-         (mcp-servers (copy-tree (if source
-                                    (agent-ide--session-metadata-get source :mcp-servers)
-                                  agent-ide-mcp-servers) t))
+         (config (if source
+                     (agent-ide--session-backend-config source)
+                   (if backend
+                       (agent-ide--resolve-backend backend)
+                     (if (called-interactively-p 'any)
+                         (agent-ide--read-backend "Resume from backend")
+                       (agent-ide--default-backend-config)))))
+         (command (copy-tree (plist-get config :command)))
+         (environment (copy-tree (plist-get config :environment)))
+         (mcp-servers (copy-tree (plist-get config :mcp-servers) t))
          (directory (unless all-projects
                       (or directory
                           (when source (agent-ide-session-directory source))
@@ -467,7 +664,15 @@ or the current session's configuration, otherwise `agent-ide-command'."
            (entry (cdr (assoc choice candidates))))
       (unless entry (user-error "No session selected"))
       (agent-ide--resume-entry
-       (append `((command . ,command) (environment . ,environment) (mcpServers . ,mcp-servers))
+       (append `((command . ,command)
+                 (environment . ,environment)
+                 (mcpServers . ,mcp-servers))
+               (when-let* ((backend-name (plist-get config :backend)))
+                 `((backend . ,backend-name)))
+               (when (plist-member config :model)
+                 `((model . ,(plist-get config :model))))
+               (when (plist-member config :default-config-options)
+                 `((defaultConfigOptions . ,(plist-get config :default-config-options))))
                entry)))))
 
 ;;;###autoload
@@ -479,7 +684,10 @@ With a prefix argument, always choose from all projects."
     (if (and (not all-projects) session
              (member (agent-ide-session-status session) '("disconnected" "failed")))
         (agent-ide--resume-session session)
-      (agent-ide-resume-history all-projects))))
+      (agent-ide-resume-history
+       all-projects nil nil
+       (when (and (not session) (> (length agent-ide-backends) 1))
+         (agent-ide--read-backend "Resume from backend"))))))
 
 ;;; Region context
 
@@ -570,9 +778,10 @@ Falls back to the most recently created session."
              (sessions (agent-ide--sessions-in-directory directory)))
         (cond
          ((null sessions)
-          (unless agent-ide-command
-            (user-error "`agent-ide-command' is empty"))
-          (agent-ide--start-session directory))
+          (let ((backend (agent-ide--read-backend "Agent backend")))
+            (unless (plist-get backend :command)
+              (user-error "`agent-ide-command' is empty"))
+            (agent-ide--start-session directory backend)))
          ((null (cdr sessions)) (car sessions))
          (t
           (let* ((choices

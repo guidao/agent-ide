@@ -16,8 +16,9 @@
 (require 'agent-ide-core)
 (require 'agent-ide-renderer)
 
-(declare-function agent-ide--start-session "agent-ide-session" (&optional directory))
-(declare-function agent-ide-new-session "agent-ide-session" (&optional directory))
+(declare-function agent-ide--start-session "agent-ide-session" (&optional directory backend))
+(declare-function agent-ide-new-session "agent-ide-session" (&optional directory backend))
+(declare-function agent-ide--read-backend "agent-ide-session" (&optional prompt))
 
 (defgroup agent-ide-tab-line nil
   "Tab-line session bar for Agent IDE."
@@ -577,8 +578,12 @@ When nil, derive automatically from the current theme."
 
 (defun agent-ide-tab-line--session-label (session)
   "Return raw display title for SESSION."
-  (or (agent-ide--session-title session)
-      (agent-ide--directory-name (agent-ide-session-directory session))))
+  (let ((label (or (agent-ide--session-title session)
+                   (agent-ide--directory-name (agent-ide-session-directory session))))
+        (backend (agent-ide--session-backend session)))
+    (if backend
+        (format "%s · %s" backend label)
+      label)))
 
 (defun agent-ide-tab-line--escape-percent (text)
   "Escape `%' characters in TEXT for mode-line/tab-line rendering."
@@ -605,6 +610,7 @@ When nil, derive automatically from the current theme."
   "Build multi-line hover preview text for SESSION with STATUS."
   (let* ((title (agent-ide-tab-line--session-label session))
          (status-label (if (equal status "ask") "awaiting your response" status))
+         (backend (agent-ide--session-backend session))
          (model (agent-ide-renderer--model-label session))
          (usage (or (agent-ide--session-metadata-get session :context-usage)
                     (agent-ide-session-usage session)))
@@ -620,6 +626,8 @@ When nil, derive automatically from the current theme."
                      (when-let* ((tool (agent-ide-tab-line--active-tool-title session)))
                        (format "Tool: %s" tool)))))
          (lines (list (format "%s  [%s]" title status-label))))
+    (when backend
+      (push (format "Backend: %s" backend) lines))
     (when model
       (push (format "Model: %s" model) lines))
     (when context
@@ -750,7 +758,7 @@ When nil, derive automatically from the current theme."
     (let ((dir (or (when-let* ((s (agent-ide--session-for-buffer)))
                      (agent-ide-session-directory s))
                    default-directory)))
-      (agent-ide--start-session dir))))
+      (agent-ide--start-session dir (agent-ide--read-backend "Agent backend")))))
 
 (defun agent-ide-tab-line-scroll-left (event)
   "Scroll the clicked window's tab line one tab to the left."

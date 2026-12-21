@@ -117,7 +117,10 @@ Strict directory match; start a new session when none matches."
          (lambda (s)
            (string= dir (file-truename (agent-ide-session-directory s))))
          agent-ide--sessions)
-        (agent-ide--start-session (agent-ide--working-directory)))))
+        (if (> (length agent-ide-backends) 1)
+            (agent-ide--start-session (agent-ide--working-directory)
+                                      (agent-ide--read-backend "Agent backend"))
+          (agent-ide--start-session (agent-ide--working-directory))))))
 
 (defun agent-ide-inline--ready-p (session)
   "Return non-nil when SESSION is initialized and idle."

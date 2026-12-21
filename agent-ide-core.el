@@ -75,11 +75,16 @@
   (file-name-nondirectory
    (directory-file-name (expand-file-name directory))))
 
-(defun agent-ide--session-buffer-name (directory)
-  "Return a new session buffer name for DIRECTORY."
-  (let* ((base (format "*%s:%s*"
-                       agent-ide-buffer-name-prefix
-                       (agent-ide--directory-name directory)))
+(defun agent-ide--session-buffer-name (directory &optional backend)
+  "Return a new session buffer name for DIRECTORY and optional BACKEND."
+  (let* ((base (if (and (stringp backend) (not (string-empty-p backend)))
+                   (format "*%s:%s:%s*"
+                           agent-ide-buffer-name-prefix
+                           backend
+                           (agent-ide--directory-name directory))
+                 (format "*%s:%s*"
+                         agent-ide-buffer-name-prefix
+                         (agent-ide--directory-name directory))))
          (name base)
          (index 2))
     (while (get-buffer name)
@@ -125,11 +130,22 @@
   "Return SESSION metadata value for KEY."
   (plist-get (gethash session agent-ide--session-metadata) key))
 
+(defun agent-ide--session-metadata-contains-p (session key)
+  "Return non-nil when SESSION metadata explicitly contains KEY."
+  (and (plist-member (gethash session agent-ide--session-metadata) key) t))
+
 (defun agent-ide--session-metadata-put (session key value)
   "Set SESSION metadata KEY to VALUE."
   (let ((plist (gethash session agent-ide--session-metadata)))
     (puthash session (plist-put plist key value) agent-ide--session-metadata)
     value))
+
+(defun agent-ide--session-backend (session)
+  "Return SESSION's configured backend name as a non-empty string, or nil."
+  (when-let* ((backend (agent-ide--session-metadata-get session :backend))
+              ((stringp backend))
+              ((not (string-empty-p backend))))
+    backend))
 
 (defun agent-ide--get-in (object keys)
   "Return nested value from OBJECT following KEYS."

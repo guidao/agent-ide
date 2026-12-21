@@ -45,4 +45,117 @@
                  (should (equal default "Off")) "Off")))
       (should (eq (agent-ide-config-read-value option) :false)))))
 
+(defmacro agent-ide-config-test--with-session (&rest body)
+  (declare (indent 0))
+  `(with-temp-buffer
+     (let* ((agent-ide--session-metadata (make-hash-table :test 'eq))
+            (session (agent-ide--make-session
+                      :buffer (current-buffer) :directory default-directory
+                      :acp-session-id "sess-1" :initialized t :status "idle")))
+       (cl-letf (((symbol-function 'agent-ide-renderer-update-header) #'ignore)
+                 ((symbol-function 'agent-ide--notify-sessions-changed) #'ignore))
+         ,@body))))
+
+(ert-deftest agent-ide-config-apply-defaults-matches-id-category-candidates-and-chains ()
+  (agent-ide-config-test--with-session
+   (agent-ide-config-update
+    session
+    [((id . "approval_mode") (category . "mode") (type . "select")
+      (currentValue . "default")
+      (options . [((value . "default") (name . "Default"))
+                  ((value . "acceptEdits") (name . "Accept Edits"))]))
+     ((id . "model") (category . "model") (type . "select")
+      (currentValue . "fast")
+      (options . [((value . "fast") (name . "Fast"))
+                  ((value . "pro") (name . "Pro"))]))
+     ((id . "flag") (type . "boolean") (currentValue . t))])
+   (let (sent)
+     (cl-letf (((symbol-function 'agent-ide-protocol-send-request)
+                (lambda (_session request &rest callbacks)
+                  (push request sent)
+                  (let ((cid (agent-ide--get-in request '(:params configId)))
+                        (val (agent-ide--get-in request '(:params value))))
+                    (cond
+                     ;; Switching model unlocks a new thought_level option.
+                     ((equal cid "model")
+                      (funcall (plist-get callbacks :on-success)
+                               `((configOptions
+                                  . [((id . "approval_mode") (category . "mode") (type . "select")
+                                      (currentValue . "default")
+                                      (options . [((value . "default")) ((value . "acceptEdits"))]))
+                                     ((id . "model") (category . "model") (type . "select")
+                                      (currentValue . ,val)
+                                      (options . [((value . "fast")) ((value . "pro"))]))
+                                     ((id . "thought_level") (category . "thought_level") (type . "select")
+                                      (currentValue . "low")
+                                      (options . [((value . "low")) ((value . "high"))]))
+                                     ((id . "flag") (type . "boolean") (currentValue . t))]))))
+                     ;; Simulate a backend error on flag; later options should still run.
+                     ((equal cid "flag")
+                      (funcall (plist-get callbacks :on-failure) '((message . "rejected"))))
+                     (t
+                      (funcall (plist-get callbacks :on-success) '())))))))
+       (agent-ide-config-apply-defaults
+        session
+        '(("model" . "pro")
+          ("unknown_opt" . "anything")
+          ("thought_level" . ("xhigh" "high"))
+          ("flag" . nil)
+          ("mode" . ("auto" "acceptEdits" "agent")))))
+     (setq sent (nreverse sent))
+     (should (equal (mapcar (lambda (r)
+                              (cons (agent-ide--get-in r '(:params configId))
+                                    (agent-ide--get-in r '(:params value))))
+                            sent)
+                    '(("model" . "pro")
+                      ("thought_level" . "high")
+                      ("flag" . :false)
+                      ("approval_mode" . "acceptEdits")))))))
+
+(ert-deftest agent-ide-config-apply-defaults-skips-current-unsupported-and-disconnected ()
+  (agent-ide-config-test--with-session
+   (agent-ide-config-update
+    session
+    [((id . "mode") (category . "mode") (type . "select")
+      (currentValue . "auto")
+      (options . [((value . "default")) ((value . "auto"))]))
+     ((id . "flag") (type . "boolean") (currentValue . nil))])
+   (let (sent)
+     (cl-letf (((symbol-function 'agent-ide-protocol-send-request)
+                (lambda (_session request &rest _) (push request sent))))
+       (agent-ide-config-apply-defaults
+        session
+        '(("mode" . "auto")
+          ("mode" . "nonexistent")
+          ("flag" . nil)
+          ("flag" . :false)
+          ("flag" . "not-a-bool"))))
+     (should-not sent))))
+
+(ert-deftest agent-ide-config-apply-defaults-falls-back-to-legacy-modes-and-models ()
+  (agent-ide-config-test--with-session
+   (setf (agent-ide-session-modes session)
+         '((currentModeId . "default")
+           (availableModes . [((id . "default") (name . "Default"))
+                              ((id . "agent") (name . "Agent"))]))
+         (agent-ide-session-models session)
+         '((currentModelId . "small")
+           (availableModels . [((modelId . "small")) ((modelId . "large"))])))
+   (let (calls)
+     (cl-letf (((symbol-function 'agent-ide-protocol-set-mode)
+                (lambda (_session mode-id silent on-complete)
+                  (push (list 'mode mode-id silent) calls)
+                  (when on-complete (funcall on-complete))))
+               ((symbol-function 'agent-ide-protocol-set-model)
+                (lambda (_session model-id silent on-complete)
+                  (push (list 'model model-id silent) calls)
+                  (when on-complete (funcall on-complete)))))
+       (agent-ide-config-apply-defaults
+        session
+        '(("mode" . ("auto" "agent"))
+          ("model" . ("missing" "large")))))
+     (should (equal (nreverse calls)
+                    '((mode "agent" t)
+                      (model "large" t)))))))
+
 (provide 'agent-ide-config-test)
