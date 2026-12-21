@@ -35,6 +35,7 @@
     "agent-ide-transcript.el"
     "agent-ide-sidebar.el"
     "agent-ide-tab-line.el"
+    "agent-ide-mode-line.el"
     "agent-ide-inline.el"
     "agent-ide.el")
   "Project source files in load order (respecting dependencies).")

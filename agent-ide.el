@@ -198,6 +198,7 @@ to the current value, are silently skipped."
 (require 'agent-ide-session)
 (require 'agent-ide-sidebar)
 (require 'agent-ide-tab-line)
+(require 'agent-ide-mode-line)
 (require 'agent-ide-inline)
 
 (provide 'agent-ide)

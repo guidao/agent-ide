@@ -87,6 +87,8 @@ Type your prompt and press `C-c C-m` (or `Return` with a configured binding) to 
 | `agent-ide-reconnect` | — | Reconnect an idle session, preserving its ID, transcript and draft |
 | `agent-ide-yank-region` | `C-c C-y` | Insert the region into the current session. From source buffers, choose among this project's sessions or start one if needed. |
 | `agent-ide-sidebar` | `C-c C-b` | Focus the session sidebar |
+| `agent-ide-mode-line-jump` | — | Jump to the highest-priority session (awaiting approval → running → error → idle) |
+| `agent-ide-mode-line-toggle` | — | Toggle the global mode-line status indicator |
 | `agent-ide-switch-buffer` | `C-c C-j` | Choose an open agent buffer with minibuffer completion |
 | `agent-ide-approve-permission` | `C-c C-a` | Allow the newest pending request once; use `C-u` to always allow |
 | `agent-ide-decline-permission` | `C-c C-d` | Decline the newest pending request |
@@ -254,6 +256,18 @@ Run `M-x agent-ide-preview-media` to refresh existing messages after changing
 settings or installing Canvas. Closing the buffer or removing a media link
 releases its downloads, temporary files and player.
 
+### Global mode-line indicator
+
+Agent IDE installs an aggregated status badge in `global-mode-string` (compatible with both stock `mode-line` and `doom-modeline`). It hides automatically when no sessions are open, and summarizes all live sessions by priority:
+
+1. **Approve** (amber) — shown whenever *any* session has a pending permission request or structured question.
+2. **Running** (green) — shown when any session is actively working.
+3. **Starting** (blue) — shown when any session is initializing, resuming, or interrupting.
+4. **Error** (red) — shown when any session has failed or disconnected.
+5. **Idle** (muted) — shown when all open sessions are idle.
+
+On graphic Emacs with SVG support, the badge renders as a theme-aware rounded SVG capsule pill (`agent-ide-mode-line-style 'pill`, falling back to styled text `'flat` in terminals). Hovering lists every live session and its current approval/tool activity; left-clicking jumps directly to (and cycles through) the highest-priority session, and right-clicking opens the sidebar.
+
 ### Session sidebar
 
 A left sidebar lists live sessions. Each project starts with a status dot. A muted ring marks an idle or offline session. A filled dot uses the theme’s success color for running, warning for a pending response, error for failure, and accent color for transitions such as resuming. Hover over the dot for the exact status.
@@ -294,6 +308,12 @@ All options are under the `agent-ide` customize group (`M-x customize-group RET 
 | `agent-ide-sidebar-width` | `0.14` | Left side-window width |
 | `agent-ide-sidebar-auto-show` | `nil` | Auto-show on session create when enabled; ignored for refresh while user-dismissed |
 | `agent-ide-sidebar-confirm-kill` | `t` | Confirm before kill |
+| `agent-ide-mode-line-enable` | `t` | Show aggregated status badge in `global-mode-string` |
+| `agent-ide-mode-line-style` | `pill` | Visual style: `pill` (rounded SVG badge) or `flat` (styled text) |
+| `agent-ide-mode-line-hide-when-empty` | `t` | Hide the mode-line badge when no sessions are open |
+| `agent-ide-mode-line-pill-height` | `18` | Pixel height of the SVG pill badge |
+| `agent-ide-mode-line-prefix` | `"Agent"` | Short prefix shown inside the mode-line badge |
+| `agent-ide-mode-line-labels` | `((ask . "Approve") ...)` | Alist mapping states (`ask`, `running`, `pending`, `failed`, `idle`) to display labels |
 | `agent-ide-latex-preview` | `t` | Preview complete math fragments in graphical Emacs |
 | `agent-ide-latex-process` | `xelatex` | Conversion pipeline: `xelatex` (Chinese-capable SVG), `dvisvgm` (SVG) or `dvipng` (PNG) |
 | `agent-ide-latex-cjk-font` | `Songti SC` on macOS; `FandolSong-Regular.otf` elsewhere | Chinese font for XeLaTeX |

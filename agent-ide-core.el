@@ -164,11 +164,13 @@
     (agent-ide--session-metadata-put session :last-active-at (float-time))))
 
 (defun agent-ide--notify-sessions-changed ()
-  "Notify session-list UI components (tab line and optional sidebar)."
+  "Notify session-list UI components (tab line, mode line, and optional sidebar)."
   (when (fboundp 'agent-ide-sidebar-on-sessions-changed)
     (agent-ide-sidebar-on-sessions-changed))
   (when (fboundp 'agent-ide-tab-line-on-sessions-changed)
-    (agent-ide-tab-line-on-sessions-changed)))
+    (agent-ide-tab-line-on-sessions-changed))
+  (when (fboundp 'agent-ide-mode-line-on-sessions-changed)
+    (agent-ide-mode-line-on-sessions-changed)))
 
 (defun agent-ide--set-status (session status)
   "Set SESSION status to STATUS."

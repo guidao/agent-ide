@@ -387,6 +387,8 @@ default backend (or `agent-ide-command' when `agent-ide-backends' is nil)."
       (agent-ide-sidebar-on-session-created session))
     (when (fboundp 'agent-ide-tab-line-on-session-created)
       (agent-ide-tab-line-on-session-created session))
+    (when (fboundp 'agent-ide-mode-line-on-sessions-changed)
+      (agent-ide-mode-line-on-sessions-changed))
     session))
 
 (defun agent-ide--start-session (&optional directory backend)
