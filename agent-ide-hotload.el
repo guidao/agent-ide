@@ -28,6 +28,7 @@
     "agent-ide-table.el"
     "agent-ide-renderer.el"
     "agent-ide-attachment.el"
+    "agent-ide-queue.el"
     "agent-ide-elicitation.el"
     "agent-ide-protocol.el"
     "agent-ide-session-mode.el"
@@ -146,7 +147,7 @@ Rebuilds the entire project state without restarting Emacs."
   ;; Add to existing sessions
   (when (and (boundp 'agent-ide--sessions)
              (fboundp 'agent-ide-session-buffer))
-    (dolist (session (agent-ide--sessions))
+    (dolist (session agent-ide--sessions)
       (let ((buffer (agent-ide-session-buffer session)))
         (when (buffer-live-p buffer)
           (with-current-buffer buffer

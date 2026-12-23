@@ -98,6 +98,14 @@ recently used backend or the first entry in `agent-ide-backends'."
   :group 'agent-ide)
 
 ;;;###autoload
+(defcustom agent-ide-yank-region-max-lines nil
+  "Maximum lines included by `agent-ide-yank-region'.
+When nil (the default), include the full selected region without truncation."
+  :type '(choice (const :tag "No limit" nil)
+                 (integer :tag "Maximum lines"))
+  :group 'agent-ide)
+
+;;;###autoload
 (defcustom agent-ide-text-file-capabilities t
   "Whether Agent IDE advertises ACP text-file capabilities."
   :type 'boolean
@@ -192,6 +200,7 @@ to the current value, are silently skipped."
 
 (require 'agent-ide-core)
 (require 'agent-ide-renderer)
+(require 'agent-ide-queue)
 (require 'agent-ide-session-mode)
 (require 'agent-ide-protocol)
 (require 'agent-ide-transcript)

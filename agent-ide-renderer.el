@@ -533,9 +533,13 @@ Preserve the active input edit point and transcript window positions."
               (tail (with-current-buffer buffer
                       (agent-ide-renderer--transcript-tail-point-position session))))
     (with-current-buffer buffer
-      (goto-char tail))
+      (unless (agent-ide-renderer--input-edit-point-position session (point))
+        (goto-char tail)))
     (dolist (window (get-buffer-window-list buffer nil t))
       (when (and (window-live-p window)
+                 (not (with-current-buffer buffer
+                        (agent-ide-renderer--input-edit-point-position
+                         session (window-point window))))
                  (agent-ide-renderer--transcript-window-follows-anchor-p
                   window tail))
         (set-window-point window tail)))))
@@ -1045,7 +1049,10 @@ FACE is used for the heading.  KEY is only stored as metadata."
     (unless (and (stringp output)
                  (not (string-empty-p (string-trim output))))
       (user-error "No output to open"))
-    (let ((buffer (get-buffer-create buffer-name)))
+    (let* ((source-dir (or (when-let* ((session (agent-ide--session-for-buffer)))
+                             (agent-ide-session-directory session))
+                           default-directory))
+           (buffer (get-buffer-create buffer-name)))
       (with-current-buffer buffer
         (let ((inhibit-read-only t))
           (erase-buffer)
@@ -1053,6 +1060,8 @@ FACE is used for the heading.  KEY is only stored as metadata."
           (insert "\n"))
         (when (and mode (fboundp mode))
           (funcall mode))
+        (when source-dir
+          (setq-local default-directory source-dir))
         (setq buffer-read-only t)
         (goto-char (point-min)))
       (pop-to-buffer buffer))))
@@ -1575,6 +1584,7 @@ Use a compact text fallback in terminals and builds without PNG support."
             (setf (agent-ide-session-input-overlay session) overlay))
           (agent-ide-renderer-refresh-placeholder session)
           (when (fboundp 'agent-ide-attachment-refresh) (agent-ide-attachment-refresh session))
+          (when (fboundp 'agent-ide-queue-refresh) (agent-ide-queue-refresh session))
           (goto-char input-end)
           (agent-ide-renderer-follow-input session))))))
 
@@ -1784,6 +1794,8 @@ When VERBATIM is non-nil, preserve trailing whitespace for draft restoration."
                               session :input-placeholder-overlay)))
       (delete-overlay placeholder)
       (agent-ide--session-metadata-put session :input-placeholder-overlay nil))
+    (when (fboundp 'agent-ide-queue-clear-overlay)
+      (agent-ide-queue-clear-overlay session))
     (when-let* ((overlay (agent-ide-session-input-overlay session)))
       (delete-overlay overlay))
     (setf (agent-ide-session-input-overlay session) nil)
@@ -1885,14 +1897,15 @@ When VERBATIM is non-nil, preserve trailing whitespace for draft restoration."
                           (agent-ide-session-input-prompt-start-marker session)))
               ((marker-buffer marker)))
     (with-current-buffer (agent-ide-session-buffer session)
-      (agent-ide-renderer--writable
-        (goto-char (marker-position marker))
-        (unless (or (bobp)
-                    (save-excursion
-                      (backward-char 1)
-                      (looking-at-p "\n")))
-          (insert "\n")
-          (agent-ide-renderer--freeze-region (1- (point)) (point)))))
+      (save-excursion
+        (agent-ide-renderer--writable
+          (goto-char (marker-position marker))
+          (unless (or (bobp)
+                      (save-excursion
+                        (backward-char 1)
+                        (looking-at-p "\n")))
+            (insert "\n")
+            (agent-ide-renderer--freeze-region (1- (point)) (point))))))
     (agent-ide--session-metadata-put session :active-input-boundary-marker nil)))
 
 (defun agent-ide-renderer--tool-record (session key)

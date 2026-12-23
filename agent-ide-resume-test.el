@@ -138,14 +138,21 @@
      (should-not (agent-ide--session-metadata-get session :replay-notifications)))))
 
 (ert-deftest agent-ide-resume-blocks-submit-before-freezing-draft ()
-  (dolist (status '("disconnected" "initializing" "resuming" "running"))
+  (dolist (status '("disconnected" "initializing" "resuming"))
     (agent-ide-resume-test--with-session
      (setf (agent-ide-session-status session) status)
      (agent-ide-renderer-replace-current-input session "keep me")
      (should-error (agent-ide-submit) :type 'user-error)
      (should-error (agent-ide-deliver-prompt session "replacement") :type 'user-error)
      (should (equal (agent-ide-renderer-current-input session) "keep me"))
-     (should-not (agent-ide-session-prompt-history session)))))
+     (should-not (agent-ide-session-prompt-history session))))
+  (agent-ide-resume-test--with-session
+   (setf (agent-ide-session-status session) "running")
+   (agent-ide-renderer-replace-current-input session "keep me")
+   (should-error (agent-ide-deliver-prompt session "replacement") :type 'user-error)
+   (agent-ide-submit)
+   (should (= (agent-ide-queue-count session) 1))
+   (should-not (agent-ide-session-prompt-history session))))
 
 (ert-deftest agent-ide-resume-invalidates-permissions-and-stale-callbacks ()
   (agent-ide-resume-test--with-session

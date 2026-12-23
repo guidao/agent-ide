@@ -14,6 +14,7 @@
 (require 'agent-ide-history)
 (require 'agent-ide-protocol)
 (require 'agent-ide-renderer)
+(require 'agent-ide-queue)
 (require 'agent-ide-session-mode)
 (require 'agent-ide-transcript)
 
@@ -43,6 +44,9 @@ Allowed values are nil, `vertical', and `horizontal'.")
 
 (defvar agent-ide-select-window-on-open t
   "Whether opening a Agent IDE buffer selects its window.")
+
+(defvar agent-ide-yank-region-max-lines nil
+  "Maximum lines included by `agent-ide-yank-region', or nil for no limit.")
 
 (defun agent-ide--backend-name-string (name)
   "Normalize backend NAME (string or symbol) to a string."
@@ -227,6 +231,8 @@ use the default backend configuration."
 (defun agent-ide--invalidate-connection (session)
   "Invalidate pending requests and old permission actions in SESSION."
   (agent-ide-elicitation-discard session)
+  (when (fboundp 'agent-ide-queue-on-disconnect)
+    (agent-ide-queue-on-disconnect session))
   (agent-ide--session-metadata-put
    session :connection-generation
    (1+ (or (agent-ide--session-metadata-get session :connection-generation) 0)))
@@ -290,22 +296,26 @@ use the default backend configuration."
          (insert "  ")))
      (insert "\n"))))
 
+(defun agent-ide--display-buffer-action ()
+  "Return a `display-buffer' action list for `agent-ide-new-session-split'."
+  (pcase agent-ide-new-session-split
+    ('vertical
+     '((display-buffer-reuse-window
+        display-buffer-in-side-window)
+       (side . right)
+       (window-width . 0.42)))
+    ('horizontal
+     '((display-buffer-reuse-window
+        display-buffer-in-side-window)
+       (side . bottom)
+       (window-height . 0.35)))
+    (_
+     '((display-buffer-reuse-window
+        display-buffer-same-window)))))
+
 (defun agent-ide--display-buffer (buffer)
   "Display Agent IDE BUFFER."
-  (let* ((action (pcase agent-ide-new-session-split
-                   ('vertical
-                    '((display-buffer-reuse-window
-                       display-buffer-in-side-window)
-                      (side . right)
-                      (window-width . 0.42)))
-                   ('horizontal
-                    '((display-buffer-reuse-window
-                       display-buffer-in-side-window)
-                      (side . bottom)
-                      (window-height . 0.35)))
-                   (_
-                    '((display-buffer-reuse-window
-                       display-buffer-same-window)))))
+  (let* ((action (agent-ide--display-buffer-action))
          (window (display-buffer buffer action)))
     (when (and window agent-ide-select-window-on-open)
       (select-window window))
@@ -476,15 +486,44 @@ Creates a fresh editable prompt.  Does not send to the agent."
   (agent-ide-renderer-freeze-current-input session)
   (agent-ide-renderer-create-prompt session t))
 
-(defun agent-ide-deliver-prompt (session prompt)
-  "Freeze PROMPT as a user line in SESSION and send it via ACP."
+(defun agent-ide--deliver-prompt-preserving-draft (session prompt &optional attachments)
+  "Freeze PROMPT and send it with ATTACHMENTS while keeping any active draft."
   (agent-ide--assert-ready session)
-  (let ((attachments (agent-ide-attachment-list session)))
-    (when attachments (agent-ide-attachment-check session))
+  (when attachments (agent-ide-attachment-check session))
+  (let* ((buffer (agent-ide-session-buffer session))
+         (had-input (agent-ide-renderer-input-active-p session))
+         (saved-draft (when had-input (agent-ide-renderer-current-input session t)))
+         (saved-offset
+          (when had-input
+            (with-current-buffer buffer
+              (let ((start (agent-ide-session-input-start-marker session))
+                    (end (agent-ide-session-input-end-marker session)))
+                (when (and (markerp start) (markerp end)
+                           (marker-buffer start) (marker-buffer end)
+                           (>= (point) (marker-position start))
+                           (<= (point) (marker-position end)))
+                  (- (point) (marker-position start)))))))
+         (saved-attachments (agent-ide-attachment-list session))
+         (saved-history-draft (agent-ide--session-metadata-get session :history-draft))
+         (saved-history-index (agent-ide-session-prompt-history-index session)))
     (agent-ide--session-metadata-put session :attachments nil)
     (condition-case err
         (progn
           (agent-ide-freeze-user-prompt session prompt)
+          (when (and saved-draft (not (string-empty-p saved-draft)))
+            (agent-ide-renderer-replace-current-input session saved-draft)
+            (when saved-offset
+              (with-current-buffer buffer
+                (let* ((start (marker-position (agent-ide-session-input-start-marker session)))
+                       (end (marker-position (agent-ide-session-input-end-marker session))))
+                  (goto-char (min end (+ start saved-offset)))))))
+          (when saved-attachments
+            (agent-ide--session-metadata-put session :attachments saved-attachments)
+            (agent-ide-attachment-refresh session))
+          (when saved-history-draft
+            (agent-ide--session-metadata-put session :history-draft saved-history-draft)
+            (setf (agent-ide-session-prompt-history-index session)
+                  (and (integerp saved-history-index) (1+ saved-history-index))))
           (if attachments
               (progn
                 (agent-ide-renderer-append-status
@@ -493,23 +532,70 @@ Creates a fresh editable prompt.  Does not send to the agent."
                 (agent-ide-protocol-send-prompt session prompt attachments))
             (agent-ide-protocol-send-prompt session prompt)))
       (error
-       (agent-ide-attachment-restore session attachments)
+       (when saved-attachments
+         (agent-ide--session-metadata-put session :attachments saved-attachments)
+         (agent-ide-attachment-refresh session))
        (signal (car err) (cdr err))))))
 
-;;;###autoload
-(defun agent-ide-submit ()
-  "Submit the current Agent IDE prompt."
-  (interactive)
-  (let* ((session (or (agent-ide--session-for-buffer)
-                      (user-error "No Agent IDE session")))
-         (prompt (agent-ide-renderer-current-input session)))
+(defun agent-ide-deliver-prompt (session prompt &optional attachments)
+  "Freeze PROMPT as a user line in SESSION and send it via ACP."
+  (if (and (boundp 'agent-ide-queue--dispatching-item)
+           agent-ide-queue--dispatching-item)
+      (agent-ide--deliver-prompt-preserving-draft
+       session prompt
+       (or attachments (plist-get agent-ide-queue--dispatching-item :attachments)))
     (agent-ide--assert-ready session)
-    (when (and (string-empty-p (string-trim prompt))
-               (not (agent-ide-attachment-list session)))
-      (user-error "Prompt is empty"))
-    (unless (run-hook-with-args-until-success
-             'agent-ide-pre-submit-functions session prompt)
-      (agent-ide-deliver-prompt session prompt))))
+    (let ((attachments (or attachments (agent-ide-attachment-list session))))
+      (when attachments (agent-ide-attachment-check session))
+      (agent-ide--session-metadata-put session :attachments nil)
+      (condition-case err
+          (progn
+            (agent-ide-freeze-user-prompt session prompt)
+            (if attachments
+                (progn
+                  (agent-ide-renderer-append-status
+                   session (concat "Attached images: "
+                                   (mapconcat (lambda (item) (plist-get item :name)) attachments ", ")))
+                  (agent-ide-protocol-send-prompt session prompt attachments))
+              (agent-ide-protocol-send-prompt session prompt)))
+        (error
+         (agent-ide-attachment-restore session attachments)
+         (signal (car err) (cdr err)))))))
+
+;;;###autoload
+(defun agent-ide-submit (&optional steer)
+  "Submit the current Agent IDE prompt.
+When the session is busy, enqueue the prompt to send automatically once
+the active turn finishes.  With prefix argument STEER, interrupt the
+active turn and send immediately."
+  (interactive "P")
+  (if steer
+      (agent-ide-steer)
+    (let* ((session (or (agent-ide--session-for-buffer)
+                        (user-error "No Agent IDE session")))
+           (prompt (agent-ide-renderer-current-input session))
+           (attachments (agent-ide-attachment-list session)))
+      (cond
+       ((agent-ide-queue-busy-p session)
+        (when (and (string-empty-p (string-trim prompt))
+                   (not attachments))
+          (user-error "Prompt is empty"))
+        (when attachments
+          (agent-ide-attachment-check session))
+        (agent-ide--session-metadata-put session :attachments nil)
+        (agent-ide-renderer-replace-current-input session "")
+        (agent-ide-attachment-refresh session)
+        (agent-ide-queue-enqueue session prompt attachments)
+        (message "Prompt queued (%d pending; C-c M-RET to steer, C-c C-q to manage)"
+                 (agent-ide-queue-count session)))
+       (t
+        (agent-ide--assert-ready session)
+        (when (and (string-empty-p (string-trim prompt))
+                   (not attachments))
+          (user-error "Prompt is empty"))
+        (unless (run-hook-with-args-until-success
+                 'agent-ide-pre-submit-functions session prompt)
+          (agent-ide-deliver-prompt session prompt)))))))
 
 ;;;###autoload
 (defun agent-ide-interrupt ()
@@ -711,7 +797,9 @@ Uses CWD to produce relative paths when possible."
          (line-start (map-elt region :line-start))
          (line-end (map-elt region :line-end))
          (content (map-elt region :content))
-         (max-preview-lines 20)
+         (max-lines (and (integerp agent-ide-yank-region-max-lines)
+                         (> agent-ide-yank-region-max-lines 0)
+                         agent-ide-yank-region-max-lines))
          (display-path (if (and cwd file (file-in-directory-p file cwd))
                            (file-relative-name file cwd)
                          (or file "<no-file>"))))
@@ -736,9 +824,9 @@ Uses CWD to produce relative paths when possible."
         (while (and lines (string-match-p "^  [0-9]+: *$" (car lines)))
           (setq lines (cdr lines)))
         (setq lines (nreverse lines))
-        ;; Cap at max-preview-lines
-        (when (> (length lines) max-preview-lines)
-          (setq lines (append (seq-take lines max-preview-lines)
+        ;; Cap when `agent-ide-yank-region-max-lines' is configured
+        (when (and max-lines (> (length lines) max-lines))
+          (setq lines (append (seq-take lines max-lines)
                               (list "  ..."))))
         (concat display-path ":" (number-to-string line-start) "-"
                 (number-to-string line-end) "\n\n"

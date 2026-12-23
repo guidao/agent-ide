@@ -73,8 +73,10 @@ Type your prompt and press `C-c C-m` (or `Return` with a configured binding) to 
 |---|---|---|
 | `agent-ide` | — | Open a session for the current project (reuses existing; `C-u` starts a fresh session) |
 | `agent-ide-new-session` | `C-c +` | Start a fresh session (prompts for backend when multiple `agent-ide-backends` are configured; `C-u` also prompts for directory) |
-| `agent-ide-submit` | `C-c RET` | Submit the current prompt |
-| `agent-ide-interrupt` | `C-c C-c` / `C-c C-k` | Stop the agent mid-response |
+| `agent-ide-submit` | `C-c RET` | Submit the current prompt (enqueues when busy; `C-u` steers immediately) |
+| `agent-ide-steer` | `C-c M-RET` | Interrupt the active turn and immediately send the current prompt (or first queued prompt) |
+| `agent-ide-queue-manage` | `C-c C-q` | Manage queued prompts (edit/pop, steer/send, delete, clear all) |
+| `agent-ide-interrupt` | `C-c C-c` / `C-c C-k` | Stop the agent mid-response (pauses queued prompts if any) |
 | `agent-ide-restart` | `C-c C-r` | Kill and restart the current session (`C-u` chooses another backend) |
 | `agent-ide-resume` | `C-c C-z` | Reconnect a disconnected session, otherwise choose project history; prefix shows all projects |
 | `agent-ide-resume-history` | — | Choose backend sessions via `session/list`; prefix includes all projects |
@@ -297,6 +299,9 @@ All options are under the `agent-ide` customize group (`M-x customize-group RET 
 | `agent-ide-buffer-name-prefix` | `"agent"` | Session buffer name prefix (e.g. `*agent:myproject*`) |
 | `agent-ide-new-session-split` | `nil` | Where to open new sessions: `nil` (current window), `vertical` (right side), or `horizontal` (bottom) |
 | `agent-ide-select-window-on-open` | `t` | Focus the session window when it opens |
+| `agent-ide-yank-region-max-lines` | `nil` | Maximum lines included by `agent-ide-yank-region` (`nil` keeps the entire selection) |
+| `agent-ide-queue-auto-send` | `t` | Automatically send the next queued prompt when the current turn finishes |
+| `agent-ide-queue-preview-max-width` | `72` | Maximum column width for queued prompt preview lines |
 | `agent-ide-text-file-capabilities` | `t` | Advertise ACP file read/write to the agent |
 | `agent-ide-model` | `nil` | Default model ID applied after session creation |
 | `agent-ide-default-config-options` | `nil` | Alist of `(KEY . VALUE)` ACP config defaults applied after new session creation; supports `id`/`category` matching, candidate value lists, and legacy `modes`/`models` fallback |
@@ -517,6 +522,7 @@ agent-ide.el              Entry point, defcustom, require all
 ├── agent-ide-config.el   Backend configuration selectors
 ├── agent-ide-elicitation.el  Structured question forms and cancellation
 ├── agent-ide-attachment.el   Draft image attachments and clipboard input
+├── agent-ide-queue.el        Prompt queuing and steering while busy
 ├── agent-ide-renderer.el Transcript rendering, markdown, diff, folds, faces
 ├── agent-ide-stream.el   Batched streaming Markdown and completed-block reuse
 ├── agent-ide-latex.el    Math recognition and asynchronous TeX formula previews

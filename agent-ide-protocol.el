@@ -20,6 +20,8 @@
 (declare-function agent-ide--watch-client "agent-ide-session" (session))
 (declare-function agent-ide--restore-failed "agent-ide-session" (session error))
 (declare-function agent-ide-transcript-replay "agent-ide-transcript" (session notifications))
+(declare-function agent-ide-queue-on-turn-end "agent-ide-queue" (session response))
+(declare-function agent-ide-queue-on-turn-failure "agent-ide-queue" (session error))
 
 (defvar agent-ide-text-file-capabilities t
   "Whether Agent IDE advertises ACP text-file capabilities.")
@@ -337,7 +339,9 @@ When ON-COMPLETE is non-nil, call it after the request finishes."
                       session
                       (format "Stopped: %s" stop-reason))))
                  (run-hook-with-args 'agent-ide-prompt-response-functions
-                                     session response))
+                                     session response)
+                 (when (fboundp 'agent-ide-queue-on-turn-end)
+                   (agent-ide-queue-on-turn-end session response)))
    :on-failure (lambda (error)
                  (when attachments (agent-ide-attachment-restore session attachments))
                  (agent-ide-renderer-reset-stream session)
@@ -349,7 +353,9 @@ When ON-COMPLETE is non-nil, call it after the request finishes."
                   (or (map-elt error 'message)
                       (format "%S" error)))
                  (run-hook-with-args 'agent-ide-prompt-failure-functions
-                                     session error))))
+                                     session error)
+                 (when (fboundp 'agent-ide-queue-on-turn-failure)
+                   (agent-ide-queue-on-turn-failure session error)))))
 
 (defun agent-ide-protocol-cancel-permissions (session &optional request-id)
   "Cancel SESSION's pending approvals, or only the one with REQUEST-ID."
@@ -483,18 +489,24 @@ When OPTION-ID is nil, cancel the request."
                     (agent-ide--get-in request '(params path))))
              (content (or (agent-ide--get-in request '(params content)) ""))
              (dir (file-name-directory path))
-             (buffer (or (find-buffer-visiting path)
-                         (find-file-noselect path))))
+             (buffer (find-buffer-visiting path)))
         (when (and dir (not (file-directory-p dir)))
           (make-directory dir t))
-        (with-temp-buffer
-          (insert content)
-          (let ((source (current-buffer)))
-            (with-current-buffer buffer
-              (let ((inhibit-read-only t))
-                (erase-buffer)
-                (insert-buffer-substring source)
-                (basic-save-buffer)))))
+        (if buffer
+            (with-temp-buffer
+              (insert content)
+              (let ((source (current-buffer)))
+                (with-current-buffer buffer
+                  (let ((inhibit-read-only t))
+                    (save-restriction
+                      (widen)
+                      (if (fboundp 'replace-region-contents)
+                          (replace-region-contents (point-min) (point-max) source)
+                        (with-suppressed-warnings ((obsolete replace-buffer-contents))
+                          (replace-buffer-contents source))))
+                    (basic-save-buffer)))))
+          (with-temp-file path
+            (insert content)))
         (acp-send-response
          :client (agent-ide-session-client session)
          :response (acp-make-fs-write-text-file-response

@@ -496,7 +496,7 @@ When CONTROLS is non-nil, append inline diff action buttons."
                    (map-elt diff 'path)
                    "unknown"))
          (action (agent-ide-transcript--diff-action diff)))
-    (format "  └ ((type . %s)) %s\n  └ diff: %s (%s)%s"
+    (format "  └ [%s] %s\n  └ diff: %s (%s)%s"
             action
             path
             (agent-ide-transcript--file-name path)

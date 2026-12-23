@@ -627,6 +627,7 @@ viewport is on screen."
                   (or agent-ide-inline--response-overlay-mode
                       (agent-ide-inline--response-overlay-mode 1))
                 (agent-ide-inline--response-overlay-mode -1)))))
+    (overlay-put ov 'agent-ide-inline-scroll-hook toggle)
     (with-current-buffer (overlay-buffer ov)
       (add-hook 'window-scroll-functions toggle nil t))))
 
@@ -637,7 +638,7 @@ viewport is on screen."
   (when-let* ((plist (overlay-get ov 'agent-ide-inline))
               (session-buffer (plist-get plist :session-buffer))
               ((buffer-live-p session-buffer)))
-    (pop-to-buffer session-buffer agent-ide-new-session-split)))
+    (pop-to-buffer session-buffer (agent-ide--display-buffer-action))))
 
 (defun agent-ide-inline--response-reply (ov)
   "Open the inline prompt window again to continue the conversation."
@@ -669,10 +670,16 @@ With prefix argument ABORT, also cancel the session's active turn."
                              agent-ide-inline--overlays))
       (when (buffer-live-p (plist-get plist :src))
         (kill-buffer (plist-get plist :src)))
-      (when (overlay-buffer ov)
-        (with-current-buffer (overlay-buffer ov)
-          (agent-ide-inline--response-overlay-mode -1)))
-      (delete-overlay ov))))
+      (let ((origin-buf (overlay-buffer ov))
+            (scroll-hook (overlay-get ov 'agent-ide-inline-scroll-hook)))
+        (delete-overlay ov)
+        (when (buffer-live-p origin-buf)
+          (with-current-buffer origin-buf
+            (when scroll-hook
+              (remove-hook 'window-scroll-functions scroll-hook t))
+            (unless (cl-some (lambda (other) (overlay-get other 'agent-ide-inline))
+                             (overlays-in (point-min) (point-max)))
+              (agent-ide-inline--response-overlay-mode -1))))))))
 
 (defun agent-ide-inline--response-overlay-dispatch (ov)
   "Show an action menu for response overlay OV."
