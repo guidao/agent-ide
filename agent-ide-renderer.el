@@ -806,37 +806,138 @@ vertical rail connects continuously across lines regardless of font metrics."
     fallback))
 
 (defun agent-ide-renderer--status-svg (kind color)
-  "Return cached thin SVG image for status icon KIND in hex COLOR."
+  "Return cached delicate SVG image for status icon KIND in hex COLOR."
   (let ((key (cons kind color)))
     (or (gethash key agent-ide-renderer--status-icon-cache)
         (let* ((body
                 (pcase kind
                   ('done
-                   (format "<path d=\"M2.4 6.4 L4.9 8.9 L9.7 3.4\" fill=\"none\" stroke=\"%s\" stroke-width=\"1.35\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+                   (format "<path d=\"M2.2 5.9 L4.5 8.2 L8.9 3.1\" fill=\"none\" stroke=\"%s\" stroke-width=\"1.25\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
                            color))
                   ('error
-                   (format "<path d=\"M3.2 3.2 L8.8 8.8 M8.8 3.2 L3.2 8.8\" fill=\"none\" stroke=\"%s\" stroke-width=\"1.35\" stroke-linecap=\"round\"/>"
+                   (format "<path d=\"M3.0 3.0 L8.0 8.0 M8.0 3.0 L3.0 8.0\" fill=\"none\" stroke=\"%s\" stroke-width=\"1.25\" stroke-linecap=\"round\"/>"
                            color))
                   ('running
-                   (format "<circle cx=\"6\" cy=\"6\" r=\"4.2\" fill=\"%s\" fill-opacity=\"0.20\"/><circle cx=\"6\" cy=\"6\" r=\"2.2\" fill=\"%s\"/>"
+                   (format "<circle cx=\"5.5\" cy=\"5.5\" r=\"3.2\" fill=\"%s\" fill-opacity=\"0.18\"/><circle cx=\"5.5\" cy=\"5.5\" r=\"1.6\" fill=\"%s\"/>"
                            color color))
                   ('muted
-                   (format "<circle cx=\"6\" cy=\"6\" r=\"2.6\" fill=\"none\" stroke=\"%s\" stroke-width=\"1.2\"/>"
+                   (format "<circle cx=\"5.5\" cy=\"5.5\" r=\"2.1\" fill=\"none\" stroke=\"%s\" stroke-width=\"1.1\"/>"
                            color))
                   ('chevron-right
-                   (format "<path d=\"M4.2 2.8 L7.8 6 L4.2 9.2\" fill=\"none\" stroke=\"%s\" stroke-width=\"1.3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+                   (format "<path d=\"M3.8 2.6 L7.2 5.5 L3.8 8.4\" fill=\"none\" stroke=\"%s\" stroke-width=\"1.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
                            color))
                   ('chevron-down
-                   (format "<path d=\"M2.8 4.4 L6 8 L9.2 4.4\" fill=\"none\" stroke=\"%s\" stroke-width=\"1.3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+                   (format "<path d=\"M2.6 3.9 L5.5 7.3 L8.4 3.9\" fill=\"none\" stroke=\"%s\" stroke-width=\"1.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
                            color))
                   (_
-                   (format "<circle cx=\"6\" cy=\"6\" r=\"1.8\" fill=\"%s\"/>"
+                   (format "<circle cx=\"5.5\" cy=\"5.5\" r=\"1.5\" fill=\"%s\"/>"
                            color))))
-               (svg (format "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"12\" viewBox=\"0 0 12 12\">%s</svg>"
+               (svg (format "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"11\" height=\"11\" viewBox=\"0 0 11 11\">%s</svg>"
                             body))
                (img (create-image svg 'svg t :ascent 'center)))
           (puthash key img agent-ide-renderer--status-icon-cache)
           img))))
+
+(defun agent-ide-renderer--status-icon-spec (kind)
+  "Return (SVG-KIND FALLBACK-CHAR FACE) for card status KIND."
+  (pcase kind
+    ('running (list 'running "●" 'agent-ide-card-bar-running-face))
+    ('done (list 'done "✓" 'agent-ide-card-bar-done-face))
+    ('error (list 'error "✗" 'agent-ide-card-bar-error-face))
+    ('muted (list 'muted "⊘" 'agent-ide-card-bar-muted-face))
+    (_ (list 'neutral "◆" 'agent-ide-card-bar-muted-face))))
+
+(defun agent-ide-renderer--apply-button-heading
+    (button svg-kind icon-face rest-string fallback-display)
+  "Apply heading display to BUTTON using a top-level SVG icon on GUI Emacs.
+Emacs does not render nested image `display' properties inside a string
+`display', so on GUI Emacs we put the SVG image directly on the leading
+`*' character and REST-STRING on the remainder of the button."
+  (when (and button (button-start button) (button-end button))
+    (let ((bstart (button-start button))
+          (bend (button-end button)))
+      (if (and (display-graphic-p)
+               (image-type-available-p 'svg)
+               (> (- bend bstart) 1))
+          (let ((color (agent-ide-renderer--color-hex
+                        (face-foreground icon-face nil t) "#888888")))
+            (remove-text-properties bstart bend '(display nil))
+            (put-text-property bstart (1+ bstart) 'display
+                               (agent-ide-renderer--status-svg svg-kind color))
+            (put-text-property bstart (1+ bstart) 'face
+                               (list icon-face 'agent-ide-card-face))
+            (put-text-property (1+ bstart) bend 'display rest-string))
+        (button-put button 'display fallback-display)))))
+
+(defun agent-ide-renderer--tool-heading-rest (title status &optional duration collapsed)
+  "Return styled heading text (without leading icon) for a tool card."
+  (let* ((kind (agent-ide-renderer--status-kind status))
+         (display-title (or title "Tool call"))
+         (display-title (if (and (eq kind 'running)
+                                 (string= display-title "Ran command"))
+                            "Running command"
+                          display-title))
+         (dur-str (agent-ide-renderer--format-duration duration))
+         (suffix (cond
+                  ((eq kind 'running)
+                   (propertize "  running…" 'face 'agent-ide-card-bar-running-face))
+                  (dur-str
+                   (propertize (format "  %s" dur-str) 'face 'agent-ide-card-meta-face))
+                  (t "")))
+         (chevron (if collapsed
+                      (propertize " ▸" 'face 'agent-ide-card-meta-face)
+                    ""))
+         (str (concat " "
+                      (propertize display-title 'face 'agent-ide-card-title-face)
+                      suffix chevron)))
+    (add-face-text-property 0 (length str) 'agent-ide-card-face 'append str)
+    str))
+
+(defun agent-ide-renderer--apply-tool-heading (button title status &optional duration collapsed)
+  "Apply compact card heading display to tool BUTTON."
+  (pcase-let* ((kind (agent-ide-renderer--status-kind status))
+               (`(,svg-kind ,_fallback ,icon-face)
+                (agent-ide-renderer--status-icon-spec kind))
+               (rest (agent-ide-renderer--tool-heading-rest
+                      title status duration collapsed))
+               (full (agent-ide-renderer--tool-heading-display
+                      title status duration collapsed)))
+    (agent-ide-renderer--apply-button-heading
+     button svg-kind icon-face rest full)))
+
+(defun agent-ide-renderer--thinking-heading-rest (streaming-p &optional duration line-count)
+  "Return styled Thinking heading text (without leading icon)."
+  (let ((str
+         (if streaming-p
+             (concat " " (propertize "Thinking…" 'face 'agent-ide-card-meta-face))
+           (let* ((dur-str (agent-ide-renderer--format-duration duration))
+                  (lines-str (when (and (integerp line-count) (> line-count 0))
+                               (format "%d %s" line-count (if (= line-count 1) "line" "lines"))))
+                  (parts (delq nil (list dur-str lines-str)))
+                  (meta (when parts
+                          (propertize (concat " · " (string-join parts " · "))
+                                      'face 'agent-ide-card-meta-face))))
+             (concat " "
+                     (propertize "Thinking" 'face 'agent-ide-card-meta-face)
+                     (or meta ""))))))
+    (add-face-text-property 0 (length str) 'agent-ide-card-face 'append str)
+    str))
+
+(defun agent-ide-renderer--apply-thinking-heading
+    (button streaming-p collapsed &optional duration line-count)
+  "Apply compact card heading display to Thinking BUTTON."
+  (let ((svg-kind (cond (streaming-p 'running)
+                        (collapsed 'chevron-right)
+                        (t 'chevron-down)))
+        (icon-face (if streaming-p
+                       'agent-ide-card-bar-running-face
+                     'agent-ide-card-bar-muted-face))
+        (rest (agent-ide-renderer--thinking-heading-rest
+               streaming-p duration line-count))
+        (full (agent-ide-renderer--thinking-heading-display
+               streaming-p collapsed duration line-count)))
+    (agent-ide-renderer--apply-button-heading
+     button svg-kind icon-face rest full)))
 
 (defun agent-ide-renderer--status-icon (kind fallback face)
   "Return propertized status icon string for KIND with FALLBACK text and FACE.
@@ -890,20 +991,23 @@ FALLBACK text on terminals or batch Emacs."
                   (cond
                    ((button-get button 'agent-ide-tool-card)
                     (let ((meta (button-get button 'agent-ide-tool-meta)))
-                      (button-put button 'display
-                                  (agent-ide-renderer--tool-heading-display
-                                   (plist-get meta :title)
-                                   (plist-get meta :status)
-                                   (plist-get meta :duration)
-                                   collapsed))))
+                      (agent-ide-renderer--apply-tool-heading
+                       button
+                       (plist-get meta :title)
+                       (plist-get meta :status)
+                       (plist-get meta :duration)
+                       collapsed)
+                      (when (and (overlayp overlay) (overlay-buffer overlay))
+                        (agent-ide-renderer--style-card-body
+                         (overlay-start overlay) (overlay-end overlay)))))
                    ((button-get button 'agent-ide-thinking-block)
                     (let ((meta (button-get button 'agent-ide-thinking-meta)))
-                      (button-put button 'display
-                                  (agent-ide-renderer--thinking-heading-display
-                                   (plist-get meta :streaming)
-                                   collapsed
-                                   (plist-get meta :duration)
-                                   (plist-get meta :line-count))))))))
+                      (agent-ide-renderer--apply-thinking-heading
+                       button
+                       (plist-get meta :streaming)
+                       collapsed
+                       (plist-get meta :duration)
+                       (plist-get meta :line-count)))))))
               (setq pos (or (next-single-property-change pos 'button nil limit)
                             limit)))))))))
 
@@ -1008,20 +1112,20 @@ Optional DURATION and COLLAPSED format elapsed time and fold state."
           (cond
            ((button-get button 'agent-ide-thinking-block)
             (let ((meta (button-get button 'agent-ide-thinking-meta)))
-              (button-put button 'display
-                          (agent-ide-renderer--thinking-heading-display
-                           (plist-get meta :streaming)
-                           now-collapsed
-                           (plist-get meta :duration)
-                           (plist-get meta :line-count)))))
+              (agent-ide-renderer--apply-thinking-heading
+               button
+               (plist-get meta :streaming)
+               now-collapsed
+               (plist-get meta :duration)
+               (plist-get meta :line-count))))
            ((button-get button 'agent-ide-tool-card)
             (let ((meta (button-get button 'agent-ide-tool-meta)))
-              (button-put button 'display
-                          (agent-ide-renderer--tool-heading-display
-                           (plist-get meta :title)
-                           (plist-get meta :status)
-                           (plist-get meta :duration)
-                           now-collapsed))))
+              (agent-ide-renderer--apply-tool-heading
+               button
+               (plist-get meta :title)
+               (plist-get meta :status)
+               (plist-get meta :duration)
+               now-collapsed)))
            (t
             (button-put button 'display
                         (if (button-get button 'agent-ide-codex-style)
@@ -1488,15 +1592,13 @@ a Thinking block heading with collapse chevron and live status."
      (thinking
       (button-put button 'agent-ide-thinking-block t)
       (button-put button 'agent-ide-thinking-meta (list :streaming t))
-      (button-put button 'display
-                  (agent-ide-renderer--thinking-heading-display t collapsed)))
+      (agent-ide-renderer--apply-thinking-heading button t collapsed))
      (t
       (button-put button 'agent-ide-tool-card t)
       (button-put button 'agent-ide-tool-meta
                   (list :title (or title "Block") :status status :duration nil))
-      (button-put button 'display
-                  (agent-ide-renderer--tool-heading-display
-                   (or title "Block") status nil collapsed))))
+      (agent-ide-renderer--apply-tool-heading
+       button (or title "Block") status nil collapsed)))
     (insert "\n")
     (setq body-start (point))
     (when (and body (not (string-empty-p (string-trim body))))
@@ -1582,21 +1684,15 @@ Optional LABEL sets its collapsed display text (default \"[expand]\")."
 
 (defun agent-ide-renderer--style-card-body (start end)
   "Apply refined metadata and diff-stat faces inside tool card body START..END."
-  (save-excursion
-    (goto-char start)
-    (while (re-search-forward "^  \\(└ \\)" end t)
-      (add-face-text-property (match-beginning 0) (match-end 1)
-                              'agent-ide-card-meta-face 'append))
-    (goto-char start)
-    (while (re-search-forward "\\(\\[\\(?:update\\|create\\|delete\\|diff\\)\\]\\)" end t)
-      (add-face-text-property (match-beginning 1) (match-end 1)
-                              'agent-ide-card-meta-face 'append))
-    (goto-char start)
-    (while (re-search-forward "(\\([+][0-9]+\\)/\\(-[0-9]+\\)" end t)
-      (add-face-text-property (match-beginning 1) (match-end 1)
-                              'agent-ide-diff-stat-added-face 'append)
-      (add-face-text-property (match-beginning 2) (match-end 2)
-                              'agent-ide-diff-stat-removed-face 'append))))
+  (when (< start end)
+    (add-face-text-property start end 'agent-ide-card-meta-face 'append)
+    (save-excursion
+      (goto-char start)
+      (while (re-search-forward "(\\([+][0-9]+\\)/\\(-[0-9]+\\)" end t)
+        (add-face-text-property (match-beginning 1) (match-end 1)
+                                'agent-ide-diff-stat-added-face)
+        (add-face-text-property (match-beginning 2) (match-end 2)
+                                'agent-ide-diff-stat-removed-face)))))
 
 (defun agent-ide-renderer--insert-codex-tool-body
     (body expanded-output &optional auto-expand)
@@ -1668,9 +1764,9 @@ and elapsed time."
                                       :status status
                                       :duration duration)
            'agent-ide-key key
-           'display (agent-ide-renderer--tool-heading-display
-                     (or title "Tool call") status duration collapsed)
            'action #'agent-ide-renderer-toggle-fold-at-point))
+    (agent-ide-renderer--apply-tool-heading
+     button (or title "Tool call") status duration collapsed)
     (when (and (not has-body)
                (stringp expanded-output)
                (not (string-empty-p (string-trim expanded-output))))
@@ -2678,9 +2774,8 @@ When VERBATIM is non-nil, preserve trailing whitespace for draft restoration."
               (when (and button (button-start button))
                 (button-put button 'agent-ide-thinking-meta
                             (list :streaming nil :duration duration :line-count lines))
-                (button-put button 'display
-                            (agent-ide-renderer--thinking-heading-display
-                             nil collapsed duration lines)))))))
+                (agent-ide-renderer--apply-thinking-heading
+                 button nil collapsed duration lines))))))
       (when (markerp block-start)
         (set-marker block-start nil))
       (agent-ide--session-metadata-put session :current-thought-button nil)
@@ -2869,9 +2964,8 @@ Does not alter buffer characters, open expanded outputs, overlays, or point."
               (let ((title (or (plist-get record :title) "Tool call")))
                 (button-put button 'agent-ide-tool-meta
                             (list :title title :status status :duration duration))
-                (button-put button 'display
-                            (agent-ide-renderer--tool-heading-display
-                             title status duration collapsed))))))))))
+                (agent-ide-renderer--apply-tool-heading
+                 button title status duration collapsed)))))))))
 
 (defun agent-ide-renderer-update-tool
     (session key title body &optional status style expanded-output collapsed)
