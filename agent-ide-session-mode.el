@@ -15,6 +15,7 @@
 (declare-function agent-ide-submit "agent-ide-session" (&optional steer))
 (declare-function agent-ide-steer "agent-ide-queue" ())
 (declare-function agent-ide-queue-manage "agent-ide-queue" ())
+(declare-function agent-ide-menu "agent-ide-menu" ())
 (declare-function agent-ide-interrupt "agent-ide-session" ())
 (declare-function agent-ide-restart "agent-ide-session" (&optional choose-backend))
 (declare-function agent-ide-resume "agent-ide-session" (&optional all-projects))
@@ -168,6 +169,8 @@ With prefix argument ALWAYS, select the always-allow option."
 (define-key agent-ide-session-mode-map (kbd "C-c M-RET") #'agent-ide-steer)
 (define-key agent-ide-session-mode-map (kbd "C-c M-m") #'agent-ide-steer)
 (define-key agent-ide-session-mode-map (kbd "C-c C-q") #'agent-ide-queue-manage)
+(define-key agent-ide-session-mode-map (kbd "C-c ?") #'agent-ide-menu)
+(define-key agent-ide-session-mode-map (kbd "C-,") #'agent-ide-menu)
 (define-key agent-ide-session-mode-map (kbd "M-[") #'agent-ide-tab-line-previous)
 (define-key agent-ide-session-mode-map (kbd "M-]") #'agent-ide-tab-line-next)
 (define-key agent-ide-session-mode-map (kbd "C-c +") #'agent-ide-new-session)
@@ -463,6 +466,10 @@ Full URLs open with `browse-url'; file paths open with `find-file'."
 (define-derived-mode agent-ide-session-mode text-mode "Agent-IDE"
   "Major mode for agent ACP IDE sessions."
   (setq-local truncate-lines nil)
+  (setq-local fringe-indicator-alist
+              (cons '(continuation nil nil)
+                    (assq-delete-all 'continuation
+                                     (copy-alist fringe-indicator-alist))))
   (setq-local cursor-type 'bar)
   (add-hook 'post-command-hook
             #'agent-ide-session-mode-sync-prompt-minor-mode

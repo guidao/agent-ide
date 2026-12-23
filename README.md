@@ -72,6 +72,7 @@ Type your prompt and press `C-c C-m` (or `Return` with a configured binding) to 
 | Command | Keybinding | Description |
 |---|---|---|
 | `agent-ide` | — | Open a session for the current project (reuses existing; `C-u` starts a fresh session) |
+| `agent-ide-menu` | `C-,` / `C-c ?` | Open the transient command hub showing live session status and all actions |
 | `agent-ide-new-session` | `C-c +` | Start a fresh session (prompts for backend when multiple `agent-ide-backends` are configured; `C-u` also prompts for directory) |
 | `agent-ide-submit` | `C-c RET` | Submit the current prompt (enqueues when busy; `C-u` steers immediately) |
 | `agent-ide-steer` | `C-c M-RET` | Interrupt the active turn and immediately send the current prompt (or first queued prompt) |
@@ -533,6 +534,7 @@ agent-ide.el              Entry point, defcustom, require all
 ├── agent-ide-session-mode.el Major mode, keymaps, completion, edit guard
 ├── agent-ide-transcript.el   ACP event dispatch (notifications, requests)
 ├── agent-ide-session.el  User commands, lifecycle, yank-region, set-model
+├── agent-ide-menu.el     Transient command hub with live session status
 └── agent-ide-sidebar.el  Session list side window, switch/kill
 ```
 

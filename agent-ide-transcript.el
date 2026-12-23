@@ -527,26 +527,35 @@ When CONTROLS is non-nil, append inline diff action buttons."
   (agent-ide-transcript--nonblank-string
    (agent-ide-transcript--tool-body tool-call)))
 
+(defun agent-ide-transcript--tool-heading-name (tool-call)
+  "Return explicit tool name from TOOL-CALL to display on the heading line.
+Prefer `name' or `toolName', or a snake_case `kind' identifier such as
+`run_command' or `read_file'."
+  (or (agent-ide-transcript--nonblank-string (map-elt tool-call 'name))
+      (agent-ide-transcript--nonblank-string (map-elt tool-call 'toolName))
+      (when-let* ((kind (agent-ide-transcript--nonblank-string (map-elt tool-call 'kind)))
+                  ((string-match-p "_" kind)))
+        kind)))
+
 (defun agent-ide-transcript--tool-summary-text (tool-call &optional heading-title)
   "Return compact summary text for TOOL-CALL.
-When HEADING-TITLE is non-nil, prefer a candidate distinct from it."
+When HEADING-TITLE is non-nil, prefer a candidate distinct from it and
+avoid falling back to a bare tool name or generic category."
   (let* ((raw (map-elt tool-call 'rawInput))
          (input (when raw
                   (seq-some
                    (lambda (key)
                      (agent-ide-transcript--command-string (map-elt raw key)))
-                   '(query queries pattern path file url))))
-         (candidates
-          (delq nil
-                (list input
-                      (agent-ide-transcript--nonblank-string (map-elt tool-call 'title))
-                      (agent-ide-transcript--nonblank-string (map-elt tool-call 'name))
-                      (agent-ide-transcript--nonblank-string (map-elt tool-call 'toolName))
-                      (agent-ide-transcript--nonblank-string (map-elt tool-call 'kind))))))
-    (or (and heading-title
-             (seq-find (lambda (candidate) (not (equal candidate heading-title)))
-                       candidates))
-        (car candidates))))
+                   '(CommandLine command query queries pattern path Path file url))))
+         (raw-title (agent-ide-transcript--nonblank-string (map-elt tool-call 'title)))
+         (tool-name (agent-ide-transcript--tool-heading-name tool-call))
+         (kind (agent-ide-transcript--nonblank-string (map-elt tool-call 'kind)))
+         (arg-candidates (delq nil (list raw-title input)))
+         (all-candidates (delq nil (list raw-title input tool-name kind))))
+    (if heading-title
+        (seq-find (lambda (candidate) (not (equal candidate heading-title)))
+                  arg-candidates)
+      (car all-candidates))))
 
 (defun agent-ide-transcript--tool-summary-body (summary detail)
   "Return compact body for SUMMARY and optional DETAIL."
@@ -566,12 +575,18 @@ this tool, used to avoid repeating the title in the body."
          (diffs (agent-ide-transcript--top-level-diffs items))
          (command (agent-ide-transcript--raw-command-string raw))
          (tool-id (agent-ide-transcript--tool-id tool-call))
+         (tool-name (agent-ide-transcript--tool-heading-name tool-call))
          (title (agent-ide-transcript--tool-title tool-call))
+         (preferred-heading (or (and tool-name
+                                     (not (agent-ide-transcript--tool-title-id-p
+                                           tool-name tool-id))
+                                     tool-name)
+                                (and title
+                                     (not (agent-ide-transcript--tool-title-id-p
+                                           title tool-id))
+                                     title)))
          (resolved-title (and (not update-only)
-                              (not (agent-ide-transcript--tool-title-id-p
-                                    title
-                                    tool-id))
-                              (or title
+                              (or preferred-heading
                                   (agent-ide-transcript--tool-summary-text tool-call)
                                   "Tool call")))
          (heading (or resolved-title existing-title))
@@ -585,7 +600,7 @@ this tool, used to avoid repeating the title in the body."
             :expanded-output (agent-ide-transcript--unified-diffs diffs)))
      (command
       (let ((output (agent-ide-transcript--command-output-text tool-call)))
-        (list :title "Ran command"
+        (list :title (or (and (not update-only) tool-name) "Ran command")
               :body (string-join
                      (delq nil
                            (list (format "  $ %s" command)
@@ -603,8 +618,10 @@ this tool, used to avoid repeating the title in the body."
         (list :title resolved-title
               :body (cond
                      (duplicate-p nil)
-                     ((or summary (and detail (not update-only)))
-                      (agent-ide-transcript--tool-summary-body summary detail)))
+                     (summary
+                      (agent-ide-transcript--tool-summary-body summary detail))
+                     ((and detail (not update-only) (not heading))
+                      (agent-ide-transcript--tool-summary-body nil detail)))
               :expanded-output detail))))))
 
 (defun agent-ide-transcript--tool-title-id-p (title tool-id)
@@ -729,17 +746,20 @@ ACP `tool_call_update' events report arguments in their `title' field."
            (pcase status
              ((or "completed" "done")
               (concat "  "
-                      (propertize "✓" 'face 'agent-ide-card-bar-done-face)
+                      (agent-ide-renderer--status-icon
+                       'done "✓" 'agent-ide-card-bar-done-face)
                       " "
                       (propertize text 'face 'agent-ide-plan-done-face)))
              ((or "in_progress" "in-progress" "running")
               (concat "  "
-                      (propertize "▸" 'face 'agent-ide-card-bar-running-face)
+                      (agent-ide-renderer--status-icon
+                       'chevron-right "▸" 'agent-ide-card-bar-running-face)
                       " "
                       (propertize text 'face 'agent-ide-plan-active-face)))
              (_
               (concat "  "
-                      (propertize "○" 'face 'agent-ide-card-bar-muted-face)
+                      (agent-ide-renderer--status-icon
+                       'muted "○" 'agent-ide-card-bar-muted-face)
                       " "
                       (propertize text 'face 'agent-ide-plan-pending-face))))))
        items

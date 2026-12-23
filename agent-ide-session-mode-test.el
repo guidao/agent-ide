@@ -866,7 +866,7 @@
                    "Web search results for query: \"成都天气 2026年5月24日\""))))
 
 (ert-deftest agent-ide-transcript-renders-web-search-title ()
-  "Web search tool calls do not duplicate an identical title onto a second line."
+  "Web search tool calls show tool name on heading and query on the detail line."
   (with-temp-buffer
     (agent-ide-session-mode)
     (let ((session (agent-ide-session-mode-test--session)))
@@ -880,8 +880,8 @@
          (title . "北京天气 2026年5月24日")
          (rawInput . ((query . "北京天气 2026年5月24日")))))
       (goto-char (point-min))
-      (should (search-forward "* 北京天气 2026年5月24日" nil t))
-      (should-not (search-forward "└ 北京天气 2026年5月24日" nil t)))))
+      (should (search-forward "* web_search" nil t))
+      (should (search-forward "└ 北京天气 2026年5月24日" nil t)))))
 
 (ert-deftest agent-ide-renderer-does-not-guess-web-search-title ()
   "Renderer preserves non-search titles even when title matches a body line."
@@ -921,7 +921,7 @@
                                (title . "ls -la")
                                (content . "total 8")))))))
       (goto-char (point-min))
-      (should (search-forward "* initial args" nil t))
+      (should (search-forward "* exec_command" nil t))
       (should (search-forward "└ ls -la [expand]" nil t))
       (should-not (search-forward "total 8" nil t))
       (should-not (search-forward "* ls -la" nil t)))))

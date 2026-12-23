@@ -221,6 +221,7 @@ to the current value, are silently skipped."
 (require 'agent-ide-tab-line)
 (require 'agent-ide-mode-line)
 (require 'agent-ide-inline)
+(require 'agent-ide-menu)
 
 (provide 'agent-ide)
 

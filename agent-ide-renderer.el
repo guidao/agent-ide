@@ -307,6 +307,9 @@ When nil or zero, the icon is displayed without animation.")
 (defvar agent-ide-renderer--header-icon-images nil
   "Cached image specifications for Agent IDE icon rotation frames.")
 
+(defvar agent-ide-renderer--status-icon-cache (make-hash-table :test 'equal)
+  "Cache of thin SVG status icon images keyed by (KIND COLOR).")
+
 
 (defvar agent-ide-status-placeholder-text-alist
   '(("interrupting" . "Interrupting...")
@@ -404,8 +407,13 @@ When nil or zero, the icon is displayed without animation.")
          (meta-fg (agent-ide-renderer--blend-colors fg bg (if dark-p 0.44 0.40)))
          (approval-bg (agent-ide-renderer--blend-colors bg warn-fg (if dark-p 0.11 0.07)))
          (activity-bg (agent-ide-renderer--blend-colors bg accent-fg (if dark-p 0.09 0.055)))
-         (done-bar-fg (agent-ide-renderer--blend-colors succ-fg bg (if dark-p 0.18 0.15)))
-         (muted-bar-fg (agent-ide-renderer--blend-colors fg bg (if dark-p 0.62 0.58))))
+         (done-bar-fg (agent-ide-renderer--blend-colors succ-fg bg (if dark-p 0.14 0.12)))
+         (muted-bar-fg (agent-ide-renderer--blend-colors fg bg (if dark-p 0.58 0.54)))
+         (stripe-running (agent-ide-renderer--blend-colors warn-fg card-bg (if dark-p 0.22 0.25)))
+         (stripe-done (agent-ide-renderer--blend-colors succ-fg card-bg (if dark-p 0.32 0.34)))
+         (stripe-error (agent-ide-renderer--blend-colors err-fg card-bg (if dark-p 0.22 0.25)))
+         (stripe-muted (agent-ide-renderer--blend-colors fg card-bg (if dark-p 0.72 0.68))))
+    (clrhash agent-ide-renderer--status-icon-cache)
     (face-spec-set 'agent-ide-input-box-face
                    (agent-ide-renderer--input-box-face-spec))
     (face-spec-set 'agent-ide-user-prompt-face
@@ -419,27 +427,27 @@ When nil or zero, the icon is displayed without animation.")
     (face-spec-set 'agent-ide-activity-bar-face
                    `((t :inherit nil :background ,activity-bg :extend t)))
     (face-spec-set 'agent-ide-card-title-face
-                   `((t :inherit nil :foreground ,fg :background unspecified :weight semi-bold)))
+                   `((t :inherit nil :foreground ,fg :background unspecified :weight normal)))
     (face-spec-set 'agent-ide-card-meta-face
                    `((t :inherit nil :foreground ,meta-fg :background unspecified)))
     (face-spec-set 'agent-ide-card-action-face
                    `((t :inherit nil :foreground ,accent-fg :background ,chip-bg :underline nil)))
     (face-spec-set 'agent-ide-card-bar-running-face
-                   `((t :inherit nil :foreground ,warn-fg :background unspecified :weight bold)))
+                   `((t :inherit nil :foreground ,warn-fg :background unspecified :weight unspecified)))
     (face-spec-set 'agent-ide-card-bar-done-face
-                   `((t :inherit nil :foreground ,done-bar-fg :background unspecified :weight semi-bold)))
+                   `((t :inherit nil :foreground ,done-bar-fg :background unspecified :weight unspecified)))
     (face-spec-set 'agent-ide-card-bar-error-face
-                   `((t :inherit nil :foreground ,err-fg :background unspecified :weight bold)))
+                   `((t :inherit nil :foreground ,err-fg :background unspecified :weight unspecified)))
     (face-spec-set 'agent-ide-card-bar-muted-face
-                   `((t :inherit nil :foreground ,muted-bar-fg :background unspecified)))
+                   `((t :inherit nil :foreground ,muted-bar-fg :background unspecified :weight unspecified)))
     (face-spec-set 'agent-ide-card-stripe-running-face
-                   `((t :inherit nil :background ,warn-fg :inverse-video nil)))
+                   `((t :inherit nil :background ,stripe-running :inverse-video nil)))
     (face-spec-set 'agent-ide-card-stripe-done-face
-                   `((t :inherit nil :background ,done-bar-fg :inverse-video nil)))
+                   `((t :inherit nil :background ,stripe-done :inverse-video nil)))
     (face-spec-set 'agent-ide-card-stripe-error-face
-                   `((t :inherit nil :background ,err-fg :inverse-video nil)))
+                   `((t :inherit nil :background ,stripe-error :inverse-video nil)))
     (face-spec-set 'agent-ide-card-stripe-muted-face
-                   `((t :inherit nil :background ,muted-bar-fg :inverse-video nil)))
+                   `((t :inherit nil :background ,stripe-muted :inverse-video nil)))
     (face-spec-set 'agent-ide-diff-stat-added-face
                    `((t :inherit nil :foreground ,succ-fg :background unspecified :weight semi-bold)))
     (face-spec-set 'agent-ide-diff-stat-removed-face
@@ -766,11 +774,11 @@ Preserve the active input edit point and transcript window positions."
 
 (defun agent-ide-renderer--card-bar (kind &optional surface-face)
   "Return propertized `line-prefix' left accent bar for KIND.
-On graphic displays, uses a 3px background-colored space so the vertical
-bar connects continuously across lines regardless of font metrics."
+On graphic displays, uses a delicate 2px background-colored space so the
+vertical rail connects continuously across lines regardless of font metrics."
   (let ((bg-face (or surface-face 'agent-ide-card-face)))
     (if (display-graphic-p)
-        (concat (propertize " " 'display '(space :width (3))
+        (concat (propertize " " 'display '(space :width (2))
                             'face (agent-ide-renderer--card-stripe-face kind))
                 (propertize " " 'display '(space :width (8))
                             'face bg-face))
@@ -782,13 +790,65 @@ bar connects continuously across lines regardless of font metrics."
   "Return propertized `wrap-prefix' left accent bar for KIND."
   (let ((bg-face (or surface-face 'agent-ide-card-face)))
     (if (display-graphic-p)
-        (concat (propertize " " 'display '(space :width (3))
+        (concat (propertize " " 'display '(space :width (2))
                             'face (agent-ide-renderer--card-stripe-face kind))
                 (propertize " " 'display '(space :width (20))
                             'face bg-face))
       (concat (propertize "|"
                           'face (list (agent-ide-renderer--card-bar-face kind) bg-face))
               (propertize "   " 'face bg-face)))))
+
+(defun agent-ide-renderer--color-hex (color fallback)
+  "Convert Emacs COLOR to `#rrggbb' hex string, or FALLBACK."
+  (if (agent-ide-renderer--color-defined-p color)
+      (pcase-let ((`(,r ,g ,b) (color-values color)))
+        (format "#%02x%02x%02x" (ash r -8) (ash g -8) (ash b -8)))
+    fallback))
+
+(defun agent-ide-renderer--status-svg (kind color)
+  "Return cached thin SVG image for status icon KIND in hex COLOR."
+  (let ((key (cons kind color)))
+    (or (gethash key agent-ide-renderer--status-icon-cache)
+        (let* ((body
+                (pcase kind
+                  ('done
+                   (format "<path d=\"M2.4 6.4 L4.9 8.9 L9.7 3.4\" fill=\"none\" stroke=\"%s\" stroke-width=\"1.35\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+                           color))
+                  ('error
+                   (format "<path d=\"M3.2 3.2 L8.8 8.8 M8.8 3.2 L3.2 8.8\" fill=\"none\" stroke=\"%s\" stroke-width=\"1.35\" stroke-linecap=\"round\"/>"
+                           color))
+                  ('running
+                   (format "<circle cx=\"6\" cy=\"6\" r=\"4.2\" fill=\"%s\" fill-opacity=\"0.20\"/><circle cx=\"6\" cy=\"6\" r=\"2.2\" fill=\"%s\"/>"
+                           color color))
+                  ('muted
+                   (format "<circle cx=\"6\" cy=\"6\" r=\"2.6\" fill=\"none\" stroke=\"%s\" stroke-width=\"1.2\"/>"
+                           color))
+                  ('chevron-right
+                   (format "<path d=\"M4.2 2.8 L7.8 6 L4.2 9.2\" fill=\"none\" stroke=\"%s\" stroke-width=\"1.3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+                           color))
+                  ('chevron-down
+                   (format "<path d=\"M2.8 4.4 L6 8 L9.2 4.4\" fill=\"none\" stroke=\"%s\" stroke-width=\"1.3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+                           color))
+                  (_
+                   (format "<circle cx=\"6\" cy=\"6\" r=\"1.8\" fill=\"%s\"/>"
+                           color))))
+               (svg (format "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"12\" viewBox=\"0 0 12 12\">%s</svg>"
+                            body))
+               (img (create-image svg 'svg t :ascent 'center)))
+          (puthash key img agent-ide-renderer--status-icon-cache)
+          img))))
+
+(defun agent-ide-renderer--status-icon (kind fallback face)
+  "Return propertized status icon string for KIND with FALLBACK text and FACE.
+Uses a crisp 12x12 hairline SVG on graphic displays, falling back to
+FALLBACK text on terminals or batch Emacs."
+  (if (and (display-graphic-p) (image-type-available-p 'svg))
+      (let ((color (agent-ide-renderer--color-hex
+                    (face-foreground face nil t) "#888888")))
+        (propertize fallback
+                    'face face
+                    'display (agent-ide-renderer--status-svg kind color)))
+    (propertize fallback 'face face)))
 
 (defun agent-ide-renderer-refresh-cards ()
   "Reapply seamless card left-bar prefixes and headings in live session buffers."
@@ -880,11 +940,16 @@ Optional DURATION and COLLAPSED format elapsed time and fold state."
                             "Running command"
                           display-title))
          (icon (pcase kind
-                 ('running (propertize "●" 'face 'agent-ide-card-bar-running-face))
-                 ('done (propertize "✓" 'face 'agent-ide-card-bar-done-face))
-                 ('error (propertize "✗" 'face 'agent-ide-card-bar-error-face))
-                 ('muted (propertize "⊘" 'face 'agent-ide-card-bar-muted-face))
-                 (_ (propertize "◆" 'face 'agent-ide-card-bar-muted-face))))
+                 ('running (agent-ide-renderer--status-icon
+                            'running "●" 'agent-ide-card-bar-running-face))
+                 ('done (agent-ide-renderer--status-icon
+                         'done "✓" 'agent-ide-card-bar-done-face))
+                 ('error (agent-ide-renderer--status-icon
+                          'error "✗" 'agent-ide-card-bar-error-face))
+                 ('muted (agent-ide-renderer--status-icon
+                          'muted "⊘" 'agent-ide-card-bar-muted-face))
+                 (_ (agent-ide-renderer--status-icon
+                     'neutral "◆" 'agent-ide-card-bar-muted-face))))
          (dur-str (agent-ide-renderer--format-duration duration))
          (suffix (cond
                   ((eq kind 'running)
@@ -893,7 +958,8 @@ Optional DURATION and COLLAPSED format elapsed time and fold state."
                    (propertize (format "  %s" dur-str) 'face 'agent-ide-card-meta-face))
                   (t "")))
          (chevron (if collapsed
-                      (propertize " ▸" 'face 'agent-ide-card-meta-face)
+                      (concat " " (agent-ide-renderer--status-icon
+                                   'chevron-right "▸" 'agent-ide-card-meta-face))
                     ""))
          (str (concat icon " "
                       (propertize display-title 'face 'agent-ide-card-title-face)
@@ -905,10 +971,14 @@ Optional DURATION and COLLAPSED format elapsed time and fold state."
   "Return compact card heading display string for a Thinking block."
   (let ((str
          (if streaming-p
-             (concat (propertize "●" 'face 'agent-ide-card-bar-running-face)
+             (concat (agent-ide-renderer--status-icon
+                      'running "●" 'agent-ide-card-bar-running-face)
                      " "
                      (propertize "Thinking…" 'face 'agent-ide-card-meta-face))
-           (let* ((arrow (propertize (if collapsed "▸" "▾") 'face 'agent-ide-card-bar-muted-face))
+           (let* ((arrow (agent-ide-renderer--status-icon
+                          (if collapsed 'chevron-right 'chevron-down)
+                          (if collapsed "▸" "▾")
+                          'agent-ide-card-bar-muted-face))
                   (dur-str (agent-ide-renderer--format-duration duration))
                   (lines-str (when (and (integerp line-count) (> line-count 0))
                                (format "%d %s" line-count (if (= line-count 1) "line" "lines"))))

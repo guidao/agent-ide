@@ -515,6 +515,34 @@
         (should (< diff-pos perm-pos))
         (should (< perm-pos reply-pos))))))
 
+(ert-deftest agent-ide-tool-card-puts-tool-name-on-heading-and-command-on-body ()
+  "Tools with an explicit name show the tool name on line 1 and args/command on line 2."
+  (with-temp-buffer
+    (agent-ide-session-mode)
+    (let ((session (agent-ide-queue-test--session)))
+      (agent-ide-freeze-user-prompt session "run tools")
+      (agent-ide-transcript--render-tool
+       session
+       '((sessionUpdate . "tool_call")
+         (toolCallId . "run-1")
+         (name . "run_command")
+         (title . "emacsclient --eval '(agent-ide-reload-all)'")
+         (status . "completed")
+         (content . "\"Reloaded 21/21 files ✓\"")))
+      (agent-ide-transcript--render-tool
+       session
+       '((sessionUpdate . "tool_call")
+         (toolCallId . "read-1")
+         (name . "read_file")
+         (title . "File agent-ide-renderer.el")
+         (status . "completed")
+         (content . "file contents")))
+      (goto-char (point-min))
+      (should (search-forward "* run_command" nil t))
+      (should (search-forward "└ emacsclient --eval '(agent-ide-reload-all)' [expand]" nil t))
+      (should (search-forward "* read_file" nil t))
+      (should (search-forward "└ File agent-ide-renderer.el [expand]" nil t)))))
+
 (provide 'agent-ide-queue-test)
 
 ;;; agent-ide-queue-test.el ends here
