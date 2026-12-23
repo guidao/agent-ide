@@ -230,21 +230,24 @@
                    (substring-no-properties header-line-format))))))))
 
 (ert-deftest agent-ide-renderer-thought-uses-codex-heading ()
-  "Thought blocks use Codex-style headings instead of disclosure prefixes."
+  "Thought blocks render live Thinking status and toggle chevron once finished."
   (with-temp-buffer
     (agent-ide-session-mode)
     (let ((session (agent-ide-session-mode-test--session)))
       (setq-local agent-ide--session session)
       (agent-ide-renderer-initialize-buffer session)
-      (agent-ide-renderer-append-stream-chunk session 'thought "reasoning")
+      (agent-ide-renderer-append-stream-chunk session 'thought "reasoning\nline 2")
       (goto-char (point-min))
       (should (search-forward "* Thinking" nil t))
-      (should-not (search-forward "▸ Thinking" nil t))
       (let ((button (button-at (line-beginning-position))))
         (should button)
-        (should (button-get button 'agent-ide-codex-style))
+        (should (button-get button 'agent-ide-thinking-block))
+        (should (string-match-p "Thinking…" (button-get button 'display)))
+        (agent-ide-renderer-reset-stream session)
+        (should (string-match-p "▸ Thinking" (button-get button 'display)))
+        (should (string-match-p "2 lines" (button-get button 'display)))
         (agent-ide-renderer-toggle-fold-at-point button)
-        (should (equal (button-get button 'display) "* Thinking"))))))
+        (should (string-match-p "▾ Thinking" (button-get button 'display)))))))
 
 (ert-deftest agent-ide-renderer-message-renders-markdown ()
   "Assistant messages render common Markdown markup."
@@ -694,7 +697,7 @@
          (content . "Web search results")))
       (goto-char (point-min))
       (should (search-forward "* Web search" nil t))
-      (should (search-forward "└ Web search [expand]" nil t))
+      (should (search-forward "└ 北京天气 [expand]" nil t))
       (should-not (search-forward "└ Tool call" nil t)))))
 
 (ert-deftest agent-ide-renderer-permission-uses-codex-style ()
@@ -852,19 +855,18 @@
                    "  └ 北京天气 2026年5月24日 [expand]"))))
 
 (ert-deftest agent-ide-transcript-web-search-result-keeps-codex-style ()
-  "Completed web search result text stays in expanded output."
+  "Completed web search result text stays in expanded output without repeating the title."
   (let ((display
          (agent-ide-transcript--codex-tool-display
           '((rawInput . ((query . "成都天气 2026年5月24日")))
             (content . "Web search results for query: \"成都天气 2026年5月24日\"")))))
     (should (equal (plist-get display :title) "成都天气 2026年5月24日"))
-    (should (equal (plist-get display :body)
-                   "  └ 成都天气 2026年5月24日 [expand]"))
+    (should-not (plist-get display :body))
     (should (equal (plist-get display :expanded-output)
                    "Web search results for query: \"成都天气 2026年5月24日\""))))
 
 (ert-deftest agent-ide-transcript-renders-web-search-title ()
-  "Web search tool calls use the same compact tool display as other tools."
+  "Web search tool calls do not duplicate an identical title onto a second line."
   (with-temp-buffer
     (agent-ide-session-mode)
     (let ((session (agent-ide-session-mode-test--session)))
@@ -879,7 +881,7 @@
          (rawInput . ((query . "北京天气 2026年5月24日")))))
       (goto-char (point-min))
       (should (search-forward "* 北京天气 2026年5月24日" nil t))
-      (should (search-forward "└ 北京天气 2026年5月24日" nil t)))))
+      (should-not (search-forward "└ 北京天气 2026年5月24日" nil t)))))
 
 (ert-deftest agent-ide-renderer-does-not-guess-web-search-title ()
   "Renderer preserves non-search titles even when title matches a body line."

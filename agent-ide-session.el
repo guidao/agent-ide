@@ -333,7 +333,9 @@ use the default backend configuration."
     (remhash session agent-ide--session-metadata)
     (setq agent-ide--sessions (delq session agent-ide--sessions))
     (unless agent-ide--sessions
-      (agent-ide-renderer--stop-header-icon-animation))
+      (agent-ide-renderer--stop-header-icon-animation)
+      (when (fboundp 'agent-ide-renderer--stop-activity-animation)
+        (agent-ide-renderer--stop-activity-animation)))
     (agent-ide--notify-sessions-changed)))
 
 (defun agent-ide--handle-buffer-killed ()

@@ -156,6 +156,18 @@ Set this to nil or zero to keep the icon stationary."
                  (number :tag "Seconds"))
   :group 'agent-ide)
 
+(defcustom agent-ide-activity-bar-enable t
+  "When non-nil, show a live execution activity bar above the prompt while busy."
+  :type 'boolean
+  :group 'agent-ide)
+
+(defcustom agent-ide-activity-bar-interval 0.15
+  "Seconds between spinner frames in the live execution activity bar.
+Set to nil or zero to disable spinner animation."
+  :type '(choice (const :tag "Do not animate" nil)
+                 (number :tag "Seconds"))
+  :group 'agent-ide)
+
 ;;;###autoload
 (defcustom agent-ide-model nil
   "Default model ID applied after session creation using the backend config API.

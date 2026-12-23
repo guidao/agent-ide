@@ -302,6 +302,8 @@ All options are under the `agent-ide` customize group (`M-x customize-group RET 
 | `agent-ide-yank-region-max-lines` | `nil` | Maximum lines included by `agent-ide-yank-region` (`nil` keeps the entire selection) |
 | `agent-ide-queue-auto-send` | `t` | Automatically send the next queued prompt when the current turn finishes |
 | `agent-ide-queue-preview-max-width` | `72` | Maximum column width for queued prompt preview lines |
+| `agent-ide-activity-bar-enable` | `t` | Show a live execution activity bar above the prompt while busy |
+| `agent-ide-activity-bar-interval` | `0.15` | Spinner frame interval in seconds for the live activity bar (`nil` disables animation) |
 | `agent-ide-text-file-capabilities` | `t` | Advertise ACP file read/write to the agent |
 | `agent-ide-model` | `nil` | Default model ID applied after session creation |
 | `agent-ide-default-config-options` | `nil` | Alist of `(KEY . VALUE)` ACP config defaults applied after new session creation; supports `id`/`category` matching, candidate value lists, and legacy `modes`/`models` fallback |

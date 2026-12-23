@@ -103,6 +103,106 @@
   "Face used for tool-call headings."
   :group 'agent-ide)
 
+(defface agent-ide-card-face
+  '((t :extend t))
+  "Subtle card surface face for execution timeline blocks."
+  :group 'agent-ide)
+
+(defface agent-ide-card-output-face
+  '((t :inherit agent-ide-card-face :extend t))
+  "Surface face for expanded tool output inside cards."
+  :group 'agent-ide)
+
+(defface agent-ide-approval-card-face
+  '((t :extend t))
+  "Warm tinted surface face for pending approval cards."
+  :group 'agent-ide)
+
+(defface agent-ide-activity-bar-face
+  '((t :extend t))
+  "Subtle surface face for the live execution activity bar above the prompt."
+  :group 'agent-ide)
+
+(defface agent-ide-card-title-face
+  '((t :weight semi-bold))
+  "Face for execution card headings."
+  :group 'agent-ide)
+
+(defface agent-ide-card-meta-face
+  '((t :inherit shadow))
+  "Face for muted metadata, tree guides, and durations inside execution cards."
+  :group 'agent-ide)
+
+(defface agent-ide-card-action-face
+  '((t :inherit font-lock-keyword-face :weight normal))
+  "Face for compact inline action chips ([expand], [open diff]) inside cards."
+  :group 'agent-ide)
+
+(defface agent-ide-card-bar-running-face
+  '((t :inherit warning :weight bold))
+  "Face for left accent bar and status indicator on running execution cards."
+  :group 'agent-ide)
+
+(defface agent-ide-card-bar-done-face
+  '((t :inherit success :weight semi-bold))
+  "Face for left accent bar and status indicator on completed execution cards."
+  :group 'agent-ide)
+
+(defface agent-ide-card-bar-error-face
+  '((t :inherit error :weight bold))
+  "Face for left accent bar and status indicator on failed execution cards."
+  :group 'agent-ide)
+
+(defface agent-ide-card-bar-muted-face
+  '((t :inherit shadow))
+  "Face for left accent bar and status indicator on neutral/thinking cards."
+  :group 'agent-ide)
+
+(defface agent-ide-card-stripe-running-face
+  '((t :inherit warning :inverse-video t))
+  "Background stripe face for seamless left bar on running cards."
+  :group 'agent-ide)
+
+(defface agent-ide-card-stripe-done-face
+  '((t :inherit success :inverse-video t))
+  "Background stripe face for seamless left bar on completed cards."
+  :group 'agent-ide)
+
+(defface agent-ide-card-stripe-error-face
+  '((t :inherit error :inverse-video t))
+  "Background stripe face for seamless left bar on failed cards."
+  :group 'agent-ide)
+
+(defface agent-ide-card-stripe-muted-face
+  '((t :inherit shadow :inverse-video t))
+  "Background stripe face for seamless left bar on neutral/thinking cards."
+  :group 'agent-ide)
+
+(defface agent-ide-diff-stat-added-face
+  '((t :inherit success :weight semi-bold))
+  "Face for added line counts (+N) in compact diff summaries."
+  :group 'agent-ide)
+
+(defface agent-ide-diff-stat-removed-face
+  '((t :inherit error :weight semi-bold))
+  "Face for removed line counts (-M) in compact diff summaries."
+  :group 'agent-ide)
+
+(defface agent-ide-plan-done-face
+  '((t :inherit shadow))
+  "Face for completed items in a Plan card."
+  :group 'agent-ide)
+
+(defface agent-ide-plan-active-face
+  '((t :weight semi-bold))
+  "Face for in-progress items in a Plan card."
+  :group 'agent-ide)
+
+(defface agent-ide-plan-pending-face
+  '((t :inherit shadow))
+  "Face for pending items in a Plan card."
+  :group 'agent-ide)
+
 (defface agent-ide-approval-header-face
   '((t :inherit font-lock-warning-face :weight bold))
   "Face used for inline approval request headers."
@@ -134,7 +234,7 @@
   :group 'agent-ide)
 
 (defface agent-ide-diff-context-face
-  '((t :inherit default))
+  '((t))
   "Face used for context diff lines."
   :group 'agent-ide)
 
@@ -169,6 +269,27 @@
 (defvar agent-ide-placeholder-ellipsis-animation-interval 0.5
   "Seconds between animated trailing ellipsis frames in busy prompt help.
 When nil or zero, busy prompt help displays its text unchanged.")
+
+(defvar agent-ide-activity-bar-enable t
+  "When non-nil, display a live execution activity bar above the prompt while busy.")
+
+(defvar agent-ide-activity-bar-interval 0.15
+  "Seconds between spinner frames in the live execution activity bar.
+Set to nil or zero to keep the activity bar stationary.")
+
+(defvar agent-ide-renderer--activity-frame 0
+  "Current spinner frame index for live execution activity bars.")
+
+(defvar agent-ide-renderer--activity-timer nil
+  "Shared timer advancing live execution activity bars for visible sessions.")
+
+(defconst agent-ide-renderer--spinner-frames
+  ["⠋" "⠙" "⠹" "⠸" "⠼" "⠴" "⠦" "⠧" "⠇" "⠏"]
+  "Unicode braille spinner frames for the live activity bar.")
+
+(defconst agent-ide-renderer--ascii-spinner-frames
+  ["-" "\\" "|" "/"]
+  "ASCII fallback spinner frames for terminals without braille glyphs.")
 
 (defvar agent-ide-show-header-line nil
   "When non-nil, display the session info header line in session buffers.")
@@ -264,12 +385,73 @@ When nil or zero, the icon is displayed without animation.")
        :overline nil
        :extend t)))
 
+(defun agent-ide-renderer--face-fg-color (face fallback)
+  "Return defined foreground color of FACE, or FALLBACK."
+  (let ((fg (face-foreground face nil t)))
+    (if (agent-ide-renderer--color-defined-p fg) fg fallback)))
+
 (defun agent-ide-renderer-refresh-faces ()
   "Refresh concrete faces used by Agent IDE."
-  (face-spec-set 'agent-ide-input-box-face
-                 (agent-ide-renderer--input-box-face-spec))
-  (face-spec-set 'agent-ide-user-prompt-face
-                 '((t :inherit agent-ide-input-box-face :extend t))))
+  (let* ((dark-p (agent-ide-renderer--theme-dark-p))
+         (bg (agent-ide-renderer--default-background-color))
+         (fg (agent-ide-renderer--default-foreground-color))
+         (card-bg (agent-ide-renderer--blend-colors bg fg (if dark-p 0.055 0.032)))
+         (chip-bg (agent-ide-renderer--blend-colors bg fg (if dark-p 0.11 0.068)))
+         (warn-fg (agent-ide-renderer--face-fg-color 'warning (if dark-p "#e5c07b" "#b45309")))
+         (succ-fg (agent-ide-renderer--face-fg-color 'success (if dark-p "#98c379" "#15803d")))
+         (err-fg (agent-ide-renderer--face-fg-color 'error (if dark-p "#e06c75" "#b91c1c")))
+         (accent-fg (agent-ide-renderer--face-fg-color 'font-lock-keyword-face (if dark-p "#61afef" "#2563eb")))
+         (meta-fg (agent-ide-renderer--blend-colors fg bg (if dark-p 0.44 0.40)))
+         (approval-bg (agent-ide-renderer--blend-colors bg warn-fg (if dark-p 0.11 0.07)))
+         (activity-bg (agent-ide-renderer--blend-colors bg accent-fg (if dark-p 0.09 0.055)))
+         (done-bar-fg (agent-ide-renderer--blend-colors succ-fg bg (if dark-p 0.18 0.15)))
+         (muted-bar-fg (agent-ide-renderer--blend-colors fg bg (if dark-p 0.62 0.58))))
+    (face-spec-set 'agent-ide-input-box-face
+                   (agent-ide-renderer--input-box-face-spec))
+    (face-spec-set 'agent-ide-user-prompt-face
+                   '((t :inherit agent-ide-input-box-face :extend t)))
+    (face-spec-set 'agent-ide-card-face
+                   `((t :inherit nil :background ,card-bg :extend t)))
+    (face-spec-set 'agent-ide-card-output-face
+                   `((t :inherit nil :background ,card-bg :extend t)))
+    (face-spec-set 'agent-ide-approval-card-face
+                   `((t :inherit nil :background ,approval-bg :extend t)))
+    (face-spec-set 'agent-ide-activity-bar-face
+                   `((t :inherit nil :background ,activity-bg :extend t)))
+    (face-spec-set 'agent-ide-card-title-face
+                   `((t :inherit nil :foreground ,fg :background unspecified :weight semi-bold)))
+    (face-spec-set 'agent-ide-card-meta-face
+                   `((t :inherit nil :foreground ,meta-fg :background unspecified)))
+    (face-spec-set 'agent-ide-card-action-face
+                   `((t :inherit nil :foreground ,accent-fg :background ,chip-bg :underline nil)))
+    (face-spec-set 'agent-ide-card-bar-running-face
+                   `((t :inherit nil :foreground ,warn-fg :background unspecified :weight bold)))
+    (face-spec-set 'agent-ide-card-bar-done-face
+                   `((t :inherit nil :foreground ,done-bar-fg :background unspecified :weight semi-bold)))
+    (face-spec-set 'agent-ide-card-bar-error-face
+                   `((t :inherit nil :foreground ,err-fg :background unspecified :weight bold)))
+    (face-spec-set 'agent-ide-card-bar-muted-face
+                   `((t :inherit nil :foreground ,muted-bar-fg :background unspecified)))
+    (face-spec-set 'agent-ide-card-stripe-running-face
+                   `((t :inherit nil :background ,warn-fg :inverse-video nil)))
+    (face-spec-set 'agent-ide-card-stripe-done-face
+                   `((t :inherit nil :background ,done-bar-fg :inverse-video nil)))
+    (face-spec-set 'agent-ide-card-stripe-error-face
+                   `((t :inherit nil :background ,err-fg :inverse-video nil)))
+    (face-spec-set 'agent-ide-card-stripe-muted-face
+                   `((t :inherit nil :background ,muted-bar-fg :inverse-video nil)))
+    (face-spec-set 'agent-ide-diff-stat-added-face
+                   `((t :inherit nil :foreground ,succ-fg :background unspecified :weight semi-bold)))
+    (face-spec-set 'agent-ide-diff-stat-removed-face
+                   `((t :inherit nil :foreground ,err-fg :background unspecified :weight semi-bold)))
+    (face-spec-set 'agent-ide-diff-context-face
+                   `((t :inherit nil :foreground ,fg :background unspecified)))
+    (face-spec-set 'agent-ide-plan-done-face
+                   `((t :inherit nil :foreground ,meta-fg :background unspecified)))
+    (face-spec-set 'agent-ide-plan-active-face
+                   `((t :inherit nil :foreground ,fg :background unspecified :weight semi-bold)))
+    (face-spec-set 'agent-ide-plan-pending-face
+                   `((t :inherit nil :foreground ,meta-fg :background unspecified)))))
 
 (agent-ide-renderer-refresh-faces)
 
@@ -544,6 +726,202 @@ Preserve the active input edit point and transcript window positions."
                   window tail))
         (set-window-point window tail)))))
 
+(defun agent-ide-renderer--status-kind (status)
+  "Normalize tool STATUS string into a semantic card kind symbol."
+  (pcase (downcase (or status ""))
+    ((or "pending" "in_progress" "in-progress" "running" "working") 'running)
+    ((or "completed" "done" "succeeded" "success" "ok") 'done)
+    ((or "failed" "error") 'error)
+    ((or "cancelled" "canceled" "disconnected") 'muted)
+    (_ 'neutral)))
+
+(defun agent-ide-renderer--terminal-status-p (status)
+  "Return non-nil when STATUS represents a finished tool execution."
+  (memq (agent-ide-renderer--status-kind status) '(done error muted)))
+
+(defun agent-ide-renderer--format-duration (seconds)
+  "Return compact human-readable duration string for SECONDS, or nil."
+  (when (and (numberp seconds) (>= seconds 0.05))
+    (cond
+     ((< seconds 10.0) (format "%.1fs" seconds))
+     ((< seconds 60.0) (format "%ds" (round seconds)))
+     (t (let ((whole (round seconds)))
+          (format "%dm%02ds" (/ whole 60) (mod whole 60)))))))
+
+(defun agent-ide-renderer--card-bar-face (kind)
+  "Return left-bar face symbol for card KIND."
+  (pcase kind
+    ('running 'agent-ide-card-bar-running-face)
+    ('done 'agent-ide-card-bar-done-face)
+    ('error 'agent-ide-card-bar-error-face)
+    (_ 'agent-ide-card-bar-muted-face)))
+
+(defun agent-ide-renderer--card-stripe-face (kind)
+  "Return background stripe face symbol for seamless left bar of KIND."
+  (pcase kind
+    ('running 'agent-ide-card-stripe-running-face)
+    ('done 'agent-ide-card-stripe-done-face)
+    ('error 'agent-ide-card-stripe-error-face)
+    (_ 'agent-ide-card-stripe-muted-face)))
+
+(defun agent-ide-renderer--card-bar (kind &optional surface-face)
+  "Return propertized `line-prefix' left accent bar for KIND.
+On graphic displays, uses a 3px background-colored space so the vertical
+bar connects continuously across lines regardless of font metrics."
+  (let ((bg-face (or surface-face 'agent-ide-card-face)))
+    (if (display-graphic-p)
+        (concat (propertize " " 'display '(space :width (3))
+                            'face (agent-ide-renderer--card-stripe-face kind))
+                (propertize " " 'display '(space :width (8))
+                            'face bg-face))
+      (concat (propertize "|"
+                          'face (list (agent-ide-renderer--card-bar-face kind) bg-face))
+              (propertize " " 'face bg-face)))))
+
+(defun agent-ide-renderer--card-wrap-prefix (kind &optional surface-face)
+  "Return propertized `wrap-prefix' left accent bar for KIND."
+  (let ((bg-face (or surface-face 'agent-ide-card-face)))
+    (if (display-graphic-p)
+        (concat (propertize " " 'display '(space :width (3))
+                            'face (agent-ide-renderer--card-stripe-face kind))
+                (propertize " " 'display '(space :width (20))
+                            'face bg-face))
+      (concat (propertize "|"
+                          'face (list (agent-ide-renderer--card-bar-face kind) bg-face))
+              (propertize "   " 'face bg-face)))))
+
+(defun agent-ide-renderer-refresh-cards ()
+  "Reapply seamless card left-bar prefixes and headings in live session buffers."
+  (interactive)
+  (dolist (session agent-ide--sessions)
+    (when (agent-ide--session-live-p session)
+      (with-current-buffer (agent-ide-session-buffer session)
+        (agent-ide-renderer--writable
+          (let ((pos (point-min))
+                (limit (point-max)))
+            (while (< pos limit)
+              (let ((next (or (next-single-property-change pos 'agent-ide-card nil limit)
+                              limit)))
+                (when (get-text-property pos 'agent-ide-card)
+                  (let ((p pos))
+                    (while (< p next)
+                      (let* ((seg-end (min next
+                                           (or (next-single-property-change p 'agent-ide-card-kind nil next) next)
+                                           (or (next-single-property-change p 'face nil next) next)))
+                             (kind (or (get-text-property p 'agent-ide-card-kind) 'neutral))
+                             (faces (get-text-property p 'face))
+                             (surface
+                              (if (or (eq faces 'agent-ide-approval-card-face)
+                                      (and (listp faces) (memq 'agent-ide-approval-card-face faces)))
+                                  'agent-ide-approval-card-face
+                                'agent-ide-card-face)))
+                        (put-text-property p seg-end 'line-prefix
+                                           (agent-ide-renderer--card-bar kind surface))
+                        (put-text-property p seg-end 'wrap-prefix
+                                           (agent-ide-renderer--card-wrap-prefix kind surface))
+                        (setq p seg-end)))))
+                (setq pos next))))
+          (let ((pos (point-min))
+                (limit (point-max)))
+            (while (< pos limit)
+              (when-let* ((button (button-at pos)))
+                (let* ((overlay (get-text-property pos 'agent-ide-fold-overlay))
+                       (collapsed (and (overlayp overlay) (overlay-get overlay 'invisible))))
+                  (cond
+                   ((button-get button 'agent-ide-tool-card)
+                    (let ((meta (button-get button 'agent-ide-tool-meta)))
+                      (button-put button 'display
+                                  (agent-ide-renderer--tool-heading-display
+                                   (plist-get meta :title)
+                                   (plist-get meta :status)
+                                   (plist-get meta :duration)
+                                   collapsed))))
+                   ((button-get button 'agent-ide-thinking-block)
+                    (let ((meta (button-get button 'agent-ide-thinking-meta)))
+                      (button-put button 'display
+                                  (agent-ide-renderer--thinking-heading-display
+                                   (plist-get meta :streaming)
+                                   collapsed
+                                   (plist-get meta :duration)
+                                   (plist-get meta :line-count))))))))
+              (setq pos (or (next-single-property-change pos 'button nil limit)
+                            limit)))))))))
+
+(defun agent-ide-renderer--apply-card-style (start end kind &optional surface-face)
+  "Apply compact card styling for KIND across START..END."
+  (when (< start end)
+    (let ((bg-face (or surface-face 'agent-ide-card-face)))
+      (add-face-text-property start end bg-face 'append)
+      (add-text-properties
+       start end
+       (list 'line-prefix (agent-ide-renderer--card-bar kind bg-face)
+             'wrap-prefix (agent-ide-renderer--card-wrap-prefix kind bg-face)
+             'agent-ide-card t
+             'agent-ide-card-kind kind)))))
+
+(defun agent-ide-renderer--preceded-by-card-p ()
+  "Return non-nil when point immediately follows another execution card."
+  (let ((pos (1- (point))))
+    (while (and (>= pos (point-min))
+                (eq (char-after pos) ?\n))
+      (setq pos (1- pos)))
+    (and (>= pos (point-min))
+         (get-text-property pos 'agent-ide-card)
+         ;; Only stack tightly if there is at most one trailing newline.
+         (<= (- (point) pos) 2))))
+
+(defun agent-ide-renderer--tool-heading-display (title status &optional duration collapsed)
+  "Return compact card heading display string for TITLE and STATUS.
+Optional DURATION and COLLAPSED format elapsed time and fold state."
+  (let* ((kind (agent-ide-renderer--status-kind status))
+         (display-title (or title "Tool call"))
+         (display-title (if (and (eq kind 'running)
+                                 (string= display-title "Ran command"))
+                            "Running command"
+                          display-title))
+         (icon (pcase kind
+                 ('running (propertize "●" 'face 'agent-ide-card-bar-running-face))
+                 ('done (propertize "✓" 'face 'agent-ide-card-bar-done-face))
+                 ('error (propertize "✗" 'face 'agent-ide-card-bar-error-face))
+                 ('muted (propertize "⊘" 'face 'agent-ide-card-bar-muted-face))
+                 (_ (propertize "◆" 'face 'agent-ide-card-bar-muted-face))))
+         (dur-str (agent-ide-renderer--format-duration duration))
+         (suffix (cond
+                  ((eq kind 'running)
+                   (propertize "  running…" 'face 'agent-ide-card-bar-running-face))
+                  (dur-str
+                   (propertize (format "  %s" dur-str) 'face 'agent-ide-card-meta-face))
+                  (t "")))
+         (chevron (if collapsed
+                      (propertize " ▸" 'face 'agent-ide-card-meta-face)
+                    ""))
+         (str (concat icon " "
+                      (propertize display-title 'face 'agent-ide-card-title-face)
+                      suffix chevron)))
+    (add-face-text-property 0 (length str) 'agent-ide-card-face 'append str)
+    str))
+
+(defun agent-ide-renderer--thinking-heading-display (streaming-p collapsed &optional duration line-count)
+  "Return compact card heading display string for a Thinking block."
+  (let ((str
+         (if streaming-p
+             (concat (propertize "●" 'face 'agent-ide-card-bar-running-face)
+                     " "
+                     (propertize "Thinking…" 'face 'agent-ide-card-meta-face))
+           (let* ((arrow (propertize (if collapsed "▸" "▾") 'face 'agent-ide-card-bar-muted-face))
+                  (dur-str (agent-ide-renderer--format-duration duration))
+                  (lines-str (when (and (integerp line-count) (> line-count 0))
+                               (format "%d %s" line-count (if (= line-count 1) "line" "lines"))))
+                  (parts (delq nil (list dur-str lines-str)))
+                  (meta (when parts
+                          (propertize (concat " · " (string-join parts " · "))
+                                      'face 'agent-ide-card-meta-face))))
+             (concat arrow " "
+                     (propertize "Thinking" 'face 'agent-ide-card-meta-face)
+                     (or meta ""))))))
+    (add-face-text-property 0 (length str) 'agent-ide-card-face 'append str)
+    str))
+
 (defun agent-ide-renderer-toggle-fold-at-point (&optional button)
   "Toggle the foldable block at point or BUTTON."
   (interactive)
@@ -551,17 +929,36 @@ Preserve the active input edit point and transcript window positions."
          (overlay (get-text-property pos 'agent-ide-fold-overlay)))
     (unless (overlayp overlay)
       (user-error "No foldable block here"))
-    (let ((hidden (overlay-get overlay 'invisible)))
-      (overlay-put overlay 'invisible (not hidden))
+    (let* ((hidden (overlay-get overlay 'invisible))
+           (now-collapsed (not hidden)))
+      (overlay-put overlay 'invisible now-collapsed)
       (when-let* ((button (get-text-property pos 'agent-ide-fold-button))
                   (label (button-get button 'agent-ide-label)))
         (let ((inhibit-read-only t))
-          (button-put button 'display
-                      (if (button-get button 'agent-ide-codex-style)
-                          label
-                        (format "%s %s"
-                                (if hidden "▾" "▸")
-                                label))))))))
+          (cond
+           ((button-get button 'agent-ide-thinking-block)
+            (let ((meta (button-get button 'agent-ide-thinking-meta)))
+              (button-put button 'display
+                          (agent-ide-renderer--thinking-heading-display
+                           (plist-get meta :streaming)
+                           now-collapsed
+                           (plist-get meta :duration)
+                           (plist-get meta :line-count)))))
+           ((button-get button 'agent-ide-tool-card)
+            (let ((meta (button-get button 'agent-ide-tool-meta)))
+              (button-put button 'display
+                          (agent-ide-renderer--tool-heading-display
+                           (plist-get meta :title)
+                           (plist-get meta :status)
+                           (plist-get meta :duration)
+                           now-collapsed))))
+           (t
+            (button-put button 'display
+                        (if (button-get button 'agent-ide-codex-style)
+                            label
+                          (format "%s %s"
+                                  (if now-collapsed "▸" "▾")
+                                  label))))))))))
 
 (defun agent-ide-renderer-toggle-expand-at-point (&optional button)
   "Toggle inline expandable output at point or BUTTON."
@@ -585,23 +982,34 @@ Preserve the active input edit point and transcript window positions."
             (delete-region start end)
             (set-marker start-marker nil)
             (set-marker end-marker nil)
-            (button-put button 'display "[expand]"))
+            (button-put button 'display
+                        (or (button-get button 'agent-ide-expand-label)
+                            "[expand]")))
         (unless (and (stringp output)
                      (not (string-empty-p (string-trim output))))
           (user-error "No output to expand"))
-        (save-excursion
-          (goto-char (button-end button))
-          (end-of-line)
-          (let ((start (point)))
-            (insert "\n")
-            (agent-ide-renderer--insert-expanded-output output mode)
-            (insert "\n")
-            (agent-ide-renderer--freeze-region start (point))
-            (button-put button 'agent-ide-expanded-start
-                        (copy-marker start nil))
-            (button-put button 'agent-ide-expanded-end
-                        (copy-marker (point) nil))
-            (button-put button 'display "[collapse]")))))))
+        (let ((card-kind (get-text-property (button-start button) 'agent-ide-card-kind))
+              (in-card (get-text-property (button-start button) 'agent-ide-card)))
+          (save-excursion
+            (goto-char (button-end button))
+            (end-of-line)
+            (let ((start (point)))
+              (insert "\n")
+              (let ((content-start (point)))
+                (agent-ide-renderer--insert-expanded-output output mode)
+                (when (and (> (point) content-start)
+                           (eq (char-before) ?\n))
+                  (delete-char -1))
+                (when in-card
+                  (agent-ide-renderer--apply-card-style
+                   content-start (point) (or card-kind 'neutral)
+                   'agent-ide-card-output-face)))
+              (agent-ide-renderer--freeze-region start (point))
+              (button-put button 'agent-ide-expanded-start
+                          (copy-marker start nil))
+              (button-put button 'agent-ide-expanded-end
+                          (copy-marker (point) nil))
+              (button-put button 'display "[collapse]"))))))))
 
 (defun agent-ide-renderer--expanded-output-ranges-in-region (start end)
   "Return expanded output ranges referenced by buttons in START..END."
@@ -977,30 +1385,48 @@ Tables use cached character-width layouts without changing source text."
       (set-marker end-marker nil))))
 
 (cl-defun agent-ide-renderer--insert-foldable-block
-    (title body &key status collapsed face key)
+    (title body &key status collapsed face key card-kind thinking)
   "Insert a foldable block with TITLE and BODY.
 STATUS is optional display status.  COLLAPSED controls initial visibility.
-FACE is used for the heading.  KEY is only stored as metadata."
+FACE is used for the heading.  KEY is only stored as metadata.
+CARD-KIND styles the block as a compact execution card; THINKING renders
+a Thinking block heading with collapse chevron and live status."
   (let* ((label (string-trim
                  (concat (when status (format "[%s] " status))
                          (or title "Block"))))
-         (heading-start (point))
+         (heading-start nil)
+         (kind (or card-kind (agent-ide-renderer--status-kind status)))
          button
          body-start
          body-end
          overlay)
-    (insert "\n")
+    (unless (agent-ide-renderer--preceded-by-card-p)
+      (insert "\n"))
+    (setq heading-start (point))
     (setq label (format "* %s" label))
     (setq button
           (insert-text-button
            label
            'follow-link t
            'keymap agent-ide-fold-button-map
-           'face (or face 'agent-ide-tool-face)
+           'face (or face 'agent-ide-card-title-face)
            'agent-ide-label label
            'agent-ide-codex-style t
            'agent-ide-key key
            'action #'agent-ide-renderer-toggle-fold-at-point))
+    (cond
+     (thinking
+      (button-put button 'agent-ide-thinking-block t)
+      (button-put button 'agent-ide-thinking-meta (list :streaming t))
+      (button-put button 'display
+                  (agent-ide-renderer--thinking-heading-display t collapsed)))
+     (t
+      (button-put button 'agent-ide-tool-card t)
+      (button-put button 'agent-ide-tool-meta
+                  (list :title (or title "Block") :status status :duration nil))
+      (button-put button 'display
+                  (agent-ide-renderer--tool-heading-display
+                   (or title "Block") status nil collapsed))))
     (insert "\n")
     (setq body-start (point))
     (when (and body (not (string-empty-p (string-trim body))))
@@ -1009,6 +1435,7 @@ FACE is used for the heading.  KEY is only stored as metadata."
         (agent-ide-renderer-render-markdown-region body-text-start (point)))
       (insert "\n"))
     (setq body-end (point))
+    (agent-ide-renderer--apply-card-style heading-start body-end kind)
     ;; Keep the fold overlay bounded to this block.  Streaming code explicitly
     ;; moves the overlay as chunks arrive; normal tool blocks must not absorb
     ;; later permission/results inserted at the same boundary.
@@ -1019,18 +1446,23 @@ FACE is used for the heading.  KEY is only stored as metadata."
     (put-text-property heading-start body-start
                        'agent-ide-fold-button button)
     (agent-ide-renderer--freeze-region heading-start (point))
-    (list :button button :overlay overlay :body-start body-start :body-end body-end)))
+    (list :button button :overlay overlay :block-start heading-start
+          :body-start body-start :body-end body-end)))
 
-(defun agent-ide-renderer--insert-expand-button (output &optional mode expand-now)
-  "Insert an inline expand button for OUTPUT."
-  (let ((button (insert-text-button
-                 "[expand]"
-                 'follow-link t
-                 'keymap agent-ide-expand-button-map
-                 'face 'link
-                 'agent-ide-expanded-output output
-                 'agent-ide-expanded-mode mode
-                 'action #'agent-ide-renderer-toggle-expand-at-point)))
+(defun agent-ide-renderer--insert-expand-button (output &optional mode expand-now label)
+  "Insert an inline expand button for OUTPUT.
+Optional LABEL sets its collapsed display text (default \"[expand]\")."
+  (let* ((display-label (or label "[expand]"))
+         (button (insert-text-button
+                  "[expand]"
+                  'follow-link t
+                  'keymap agent-ide-expand-button-map
+                  'face 'agent-ide-card-action-face
+                  'display display-label
+                  'agent-ide-expand-label display-label
+                  'agent-ide-expanded-output output
+                  'agent-ide-expanded-mode mode
+                  'action #'agent-ide-renderer-toggle-expand-at-point)))
     (when expand-now
       (agent-ide-renderer-toggle-expand-at-point button))
     button))
@@ -1072,11 +1504,29 @@ FACE is used for the heading.  KEY is only stored as metadata."
    "[open diff]"
    'follow-link t
    'keymap agent-ide-action-button-map
-   'face 'link
+   'face 'agent-ide-card-action-face
    'agent-ide-expanded-output output
    'agent-ide-expanded-mode mode
    'agent-ide-expanded-buffer-name buffer-name
    'action #'agent-ide-renderer-open-expanded-output-at-point))
+
+(defun agent-ide-renderer--style-card-body (start end)
+  "Apply refined metadata and diff-stat faces inside tool card body START..END."
+  (save-excursion
+    (goto-char start)
+    (while (re-search-forward "^  \\(└ \\)" end t)
+      (add-face-text-property (match-beginning 0) (match-end 1)
+                              'agent-ide-card-meta-face 'append))
+    (goto-char start)
+    (while (re-search-forward "\\(\\[\\(?:update\\|create\\|delete\\|diff\\)\\]\\)" end t)
+      (add-face-text-property (match-beginning 1) (match-end 1)
+                              'agent-ide-card-meta-face 'append))
+    (goto-char start)
+    (while (re-search-forward "(\\([+][0-9]+\\)/\\(-[0-9]+\\)" end t)
+      (add-face-text-property (match-beginning 1) (match-end 1)
+                              'agent-ide-diff-stat-added-face 'append)
+      (add-face-text-property (match-beginning 2) (match-end 2)
+                              'agent-ide-diff-stat-removed-face 'append))))
 
 (defun agent-ide-renderer--insert-codex-tool-body
     (body expanded-output &optional auto-expand)
@@ -1108,39 +1558,66 @@ FACE is used for the heading.  KEY is only stored as metadata."
           (insert (substring body cursor)))
       (insert body))
     (agent-ide-renderer-render-markdown-region body-start (point))
+    (agent-ide-renderer--style-card-body body-start (point))
     (when auto-expand-button
       (agent-ide-renderer-toggle-expand-at-point auto-expand-button))))
 
+(defun agent-ide-renderer--output-chip-label (output)
+  "Return compact line-count chip label for inline heading expand button."
+  (if (and (stringp output) (not (string-empty-p (string-trim output))))
+      (let ((lines (1+ (cl-count ?\n (string-trim-right output "\n")))))
+        (format "[%d %s]" lines (if (= lines 1) "line" "lines")))
+    "[expand]"))
+
 (defun agent-ide-renderer--insert-codex-tool-block
-    (title body &optional key collapsed expanded-output auto-expand)
-  "Insert a compact Codex-like tool block with TITLE and BODY.
+    (title body &optional key collapsed expanded-output auto-expand status duration)
+  "Insert a compact card-timeline tool block with TITLE and BODY.
 KEY is stored as metadata on the title line.  COLLAPSED controls body
-visibility."
-  (let ((heading-start (point))
+visibility.  STATUS and DURATION render the semantic icon, accent bar,
+and elapsed time."
+  (let ((heading-start nil)
+        (kind (agent-ide-renderer--status-kind status))
+        (has-body (and (stringp body) (not (string-empty-p (string-trim body)))))
         button
         body-start
         body-end
         overlay)
-    (insert "\n")
+    (unless (agent-ide-renderer--preceded-by-card-p)
+      (insert "\n"))
+    (setq heading-start (point))
     (setq button
           (insert-text-button
            (format "* %s" (or title "Tool call"))
            'follow-link t
            'keymap agent-ide-fold-button-map
-           'face 'agent-ide-tool-face
+           'face 'agent-ide-card-title-face
            'agent-ide-label (format "* %s" (or title "Tool call"))
            'agent-ide-codex-style t
+           'agent-ide-tool-card t
+           'agent-ide-tool-meta (list :title (or title "Tool call")
+                                      :status status
+                                      :duration duration)
            'agent-ide-key key
+           'display (agent-ide-renderer--tool-heading-display
+                     (or title "Tool call") status duration collapsed)
            'action #'agent-ide-renderer-toggle-fold-at-point))
+    (when (and (not has-body)
+               (stringp expanded-output)
+               (not (string-empty-p (string-trim expanded-output))))
+      (insert "  ")
+      (agent-ide-renderer--insert-expand-button
+       expanded-output nil nil
+       (agent-ide-renderer--output-chip-label expanded-output)))
     (insert "\n")
     (setq body-start (point))
-    (when (and body (not (string-empty-p (string-trim body))))
+    (when has-body
       (agent-ide-renderer--insert-codex-tool-body
        (string-trim-right body)
        expanded-output
        auto-expand)
       (insert "\n"))
     (setq body-end (point))
+    (agent-ide-renderer--apply-card-style heading-start body-end kind)
     (setq overlay (make-overlay body-start body-end nil nil nil))
     (overlay-put overlay 'invisible collapsed)
     (put-text-property heading-start body-start
@@ -1585,6 +2062,7 @@ Use a compact text fallback in terminals and builds without PNG support."
           (agent-ide-renderer-refresh-placeholder session)
           (when (fboundp 'agent-ide-attachment-refresh) (agent-ide-attachment-refresh session))
           (when (fboundp 'agent-ide-queue-refresh) (agent-ide-queue-refresh session))
+          (agent-ide-renderer-refresh-activity-bar session)
           (goto-char input-end)
           (agent-ide-renderer-follow-input session))))))
 
@@ -1741,6 +2219,220 @@ Use a compact text fallback in terminals and builds without PNG support."
          (and (agent-ide-renderer--placeholder-visible-p session)
               (agent-ide-renderer--placeholder-display-string session)))))))
 
+;;; Live execution activity bar
+
+(defun agent-ide-renderer--activity-busy-p (session)
+  "Return non-nil when SESSION should show the live execution activity bar."
+  (and agent-ide-activity-bar-enable
+       (agent-ide--session-live-p session)
+       (member (downcase (or (agent-ide-session-status session) ""))
+               '("running" "working" "interrupting"
+                 "initializing" "creating-session" "resuming"))))
+
+(defun agent-ide-renderer--activity-spinner-glyph ()
+  "Return the current spinner glyph for the live activity bar."
+  (let* ((frames (if (and (display-graphic-p) (char-displayable-p ?⠋))
+                     agent-ide-renderer--spinner-frames
+                   agent-ide-renderer--ascii-spinner-frames)))
+    (aref frames (mod agent-ide-renderer--activity-frame (length frames)))))
+
+(defun agent-ide-renderer--activity-active-tool (session)
+  "Return (TITLE . STARTED-AT) for SESSION's latest running tool, or nil."
+  (let ((best nil)
+        (best-pos -1))
+    (maphash
+     (lambda (_key record)
+       (unless (plist-get record :permission)
+         (when (eq (agent-ide-renderer--status-kind (plist-get record :status))
+                   'running)
+           (let* ((end (plist-get record :end))
+                  (pos (and (markerp end) (marker-position end))))
+             (when (or (null best) (and pos (> pos best-pos)))
+               (setq best (cons (plist-get record :title)
+                                (plist-get record :started-at))
+                     best-pos (or pos best-pos)))))))
+     (agent-ide-renderer-active-tools session))
+    best))
+
+(defun agent-ide-renderer--activity-pending-approval (session)
+  "Return title of SESSION's newest pending approval or question, or nil."
+  (or (when-let* ((perm (agent-ide-renderer-pending-permission session)))
+        (or (plist-get (cdr perm) :title) "Approval required"))
+      (when-let* ((forms (agent-ide--session-metadata-get session :elicitations))
+                  ((> (hash-table-count forms) 0)))
+        "Question awaiting answer")))
+
+(defun agent-ide-renderer--activity-button (label face help fn)
+  "Return a clickable control inside the activity bar."
+  (let ((map (make-sparse-keymap))
+        (handler (lambda (&optional _event)
+                   (interactive)
+                   (funcall fn))))
+    (define-key map [mouse-1] handler)
+    (define-key map [mouse-2] handler)
+    (propertize label
+                'face face
+                'mouse-face 'highlight
+                'keymap map
+                'follow-link t
+                'help-echo help)))
+
+(defun agent-ide-renderer--activity-bar-string (session)
+  "Format the live execution activity bar string for SESSION."
+  (let* ((status (downcase (or (agent-ide-session-status session) "")))
+         (approval (agent-ide-renderer--activity-pending-approval session))
+         (active-tool (unless approval (agent-ide-renderer--activity-active-tool session)))
+         (stream-kind (agent-ide-session-current-stream-kind session))
+         (turn-start (agent-ide--session-metadata-get session :turn-start-time))
+         (elapsed (when (numberp turn-start)
+                    (agent-ide-renderer--format-duration
+                     (max 0.1 (- (float-time) turn-start)))))
+         (steps (or (agent-ide--session-metadata-get session :turn-tool-count) 0))
+         (kind (cond
+                (approval 'running)
+                ((equal status "interrupting") 'running)
+                (t 'running)))
+         (spinner (propertize (agent-ide-renderer--activity-spinner-glyph)
+                              'face 'agent-ide-card-bar-running-face))
+         (phase
+          (cond
+           (approval
+            (let ((short (truncate-string-to-width approval 40 nil nil "…")))
+              (propertize (format "Awaiting response · %s" short)
+                          'face 'agent-ide-card-bar-running-face)))
+           ((equal status "interrupting")
+            (propertize "Interrupting…" 'face 'agent-ide-card-bar-running-face))
+           ((equal status "initializing")
+            (propertize "Initializing ACP…" 'face 'agent-ide-card-title-face))
+           ((equal status "creating-session")
+            (propertize "Creating session…" 'face 'agent-ide-card-title-face))
+           ((equal status "resuming")
+            (propertize "Restoring session…" 'face 'agent-ide-card-title-face))
+           (active-tool
+            (let* ((raw-title (or (car active-tool) "Tool"))
+                   (title (if (string= raw-title "Ran command") "Running command" raw-title))
+                   (short (truncate-string-to-width title 44 nil nil "…")))
+              (propertize (format "Running · %s" short)
+                          'face 'agent-ide-card-title-face)))
+           ((eq stream-kind 'thought)
+            (propertize "Thinking…" 'face 'agent-ide-card-title-face))
+           ((eq stream-kind 'message)
+            (propertize "Writing…" 'face 'agent-ide-card-title-face))
+           (t
+            (propertize "Working…" 'face 'agent-ide-card-title-face))))
+         (meta-parts
+          (delq nil
+                (list (when (> steps 0)
+                        (format "%d %s" steps (if (= steps 1) "step" "steps")))
+                      elapsed)))
+         (meta (when meta-parts
+                 (propertize (concat " · " (string-join meta-parts " · "))
+                             'face 'agent-ide-card-meta-face)))
+         (action
+          (cond
+           (approval
+            (agent-ide-renderer--activity-button
+             "[C-c C-a allow]"
+             'agent-ide-card-action-face
+             "Approve pending permission (C-c C-a)"
+             (lambda ()
+               (when (buffer-live-p (agent-ide-session-buffer session))
+                 (with-current-buffer (agent-ide-session-buffer session)
+                   (when (fboundp 'agent-ide-approve-permission)
+                     (call-interactively #'agent-ide-approve-permission)))))))
+           ((member status '("running" "working"))
+            (agent-ide-renderer--activity-button
+             "[C-c C-c stop]"
+             'agent-ide-card-action-face
+             "Interrupt active turn (C-c C-c)"
+             (lambda ()
+               (when (buffer-live-p (agent-ide-session-buffer session))
+                 (with-current-buffer (agent-ide-session-buffer session)
+                   (when (fboundp 'agent-ide-interrupt)
+                     (call-interactively #'agent-ide-interrupt)))))))))
+         (bar (agent-ide-renderer--card-bar kind 'agent-ide-activity-bar-face))
+         (line (concat bar spinner " " phase (or meta "")
+                       (when action (concat "  " action))
+                       "\n")))
+    (add-face-text-property 0 (length line) 'agent-ide-activity-bar-face 'append line)
+    line))
+
+(defun agent-ide-renderer-clear-activity-bar (session)
+  "Delete SESSION's live execution activity bar overlay, if any."
+  (when-let* ((overlay (agent-ide--session-metadata-get session :activity-overlay)))
+    (when (overlayp overlay)
+      (delete-overlay overlay))
+    (agent-ide--session-metadata-put session :activity-overlay nil)))
+
+(defun agent-ide-renderer--activity-animation-needed-p ()
+  "Return non-nil when any visible session needs activity spinner animation."
+  (and agent-ide-activity-bar-enable
+       (numberp agent-ide-activity-bar-interval)
+       (> agent-ide-activity-bar-interval 0)
+       (cl-some (lambda (session)
+                  (and (agent-ide-renderer--activity-busy-p session)
+                       (get-buffer-window (agent-ide-session-buffer session) t)))
+                agent-ide--sessions)))
+
+(defun agent-ide-renderer--stop-activity-animation ()
+  "Stop the shared live activity spinner timer."
+  (when (timerp agent-ide-renderer--activity-timer)
+    (cancel-timer agent-ide-renderer--activity-timer))
+  (setq agent-ide-renderer--activity-timer nil))
+
+(defun agent-ide-renderer--advance-activity-spinner ()
+  "Advance live activity bar spinner for visible busy sessions."
+  (if (not (agent-ide-renderer--activity-animation-needed-p))
+      (agent-ide-renderer--stop-activity-animation)
+    (setq agent-ide-renderer--activity-frame
+          (1+ agent-ide-renderer--activity-frame))
+    (dolist (session agent-ide--sessions)
+      (when (and (agent-ide-renderer--activity-busy-p session)
+                 (get-buffer-window (agent-ide-session-buffer session) t))
+        (agent-ide-renderer-refresh-activity-bar session t)))))
+
+(defun agent-ide-renderer--ensure-activity-animation ()
+  "Start or stop the shared live activity bar timer as needed."
+  (if (agent-ide-renderer--activity-animation-needed-p)
+      (unless (timerp agent-ide-renderer--activity-timer)
+        (setq agent-ide-renderer--activity-timer
+              (run-at-time agent-ide-activity-bar-interval
+                           agent-ide-activity-bar-interval
+                           #'agent-ide-renderer--advance-activity-spinner)))
+    (agent-ide-renderer--stop-activity-animation)))
+
+(add-hook 'window-configuration-change-hook
+          #'agent-ide-renderer--ensure-activity-animation)
+
+(defun agent-ide-renderer-refresh-activity-bar (&optional session skip-timer)
+  "Refresh SESSION's live execution activity bar above the editable prompt.
+When SKIP-TIMER is non-nil, do not re-evaluate the shared spinner timer."
+  (setq session (or session (agent-ide--session-for-buffer)))
+  (when (and (agent-ide-session-p session)
+             (buffer-live-p (agent-ide-session-buffer session)))
+    (with-current-buffer (agent-ide-session-buffer session)
+      (if (not (and (agent-ide-renderer--activity-busy-p session)
+                    (agent-ide-renderer-input-active-p session)))
+          (agent-ide-renderer-clear-activity-bar session)
+        (let* ((anchor (or (agent-ide--session-metadata-get
+                            session :input-display-start-marker)
+                           (agent-ide-session-input-prompt-start-marker session)))
+               (pos (and (markerp anchor) (marker-buffer anchor)
+                         (marker-position anchor)))
+               (overlay (agent-ide--session-metadata-get session :activity-overlay)))
+          (when pos
+            (if (and (overlayp overlay)
+                     (eq (overlay-buffer overlay) (current-buffer)))
+                (move-overlay overlay pos pos (current-buffer))
+              (setq overlay (make-overlay pos pos (current-buffer) t nil))
+              (overlay-put overlay 'agent-ide-activity t)
+              (overlay-put overlay 'priority 10)
+              (agent-ide--session-metadata-put session :activity-overlay overlay))
+            (overlay-put overlay 'before-string
+                         (agent-ide-renderer--activity-bar-string session))))))
+    (unless skip-timer
+      (agent-ide-renderer--ensure-activity-animation))))
+
 (defun agent-ide-renderer-input-active-p (session)
   "Return non-nil when SESSION has an active prompt."
   (let ((buffer (agent-ide-session-buffer session))
@@ -1796,6 +2488,7 @@ When VERBATIM is non-nil, preserve trailing whitespace for draft restoration."
       (agent-ide--session-metadata-put session :input-placeholder-overlay nil))
     (when (fboundp 'agent-ide-queue-clear-overlay)
       (agent-ide-queue-clear-overlay session))
+    (agent-ide-renderer-clear-activity-bar session)
     (when-let* ((overlay (agent-ide-session-input-overlay session)))
       (delete-overlay overlay))
     (setf (agent-ide-session-input-overlay session) nil)
@@ -1832,8 +2525,10 @@ When VERBATIM is non-nil, preserve trailing whitespace for draft restoration."
                 (fold (and (eq kind 'thought)
                            (agent-ide-renderer--insert-foldable-block
                             title "" :collapsed t
-                            :face 'agent-ide-muted-face
-                            :key "thinking")))
+                            :face 'agent-ide-card-meta-face
+                            :key "thinking"
+                            :card-kind 'running
+                            :thinking t)))
                 (marker (copy-marker
                          (if fold
                              (plist-get fold :body-start)
@@ -1845,16 +2540,25 @@ When VERBATIM is non-nil, preserve trailing whitespace for draft restoration."
                          t)))
            (when fold
              (agent-ide--session-metadata-put
-              session :current-stream-overlay (plist-get fold :overlay)))
+              session :current-stream-overlay (plist-get fold :overlay))
+             (agent-ide--session-metadata-put
+              session :current-thought-button (plist-get fold :button))
+             (agent-ide--session-metadata-put
+              session :current-thought-block-start
+              (copy-marker (plist-get fold :block-start) nil))
+             (agent-ide--session-metadata-put
+              session :current-thought-started-at (float-time)))
            (agent-ide--session-metadata-put
             session :current-stream-start-marker (copy-marker marker nil))
            (setf (agent-ide-session-current-stream-kind session) kind)
-           (setf (agent-ide-session-current-stream-marker session) marker)))
+           (setf (agent-ide-session-current-stream-marker session) marker)
+           (agent-ide-renderer-refresh-activity-bar session)))
        (goto-char (marker-position (agent-ide-session-current-stream-marker session)))
        (let ((start (point)))
          (insert text)
          (when (eq kind 'thought)
-           (add-text-properties start (point) '(face agent-ide-muted-face)))
+           (add-text-properties start (point) '(face agent-ide-muted-face))
+           (agent-ide-renderer--apply-card-style start (point) 'running))
          (unless (eq kind 'thought)
            (agent-ide-stream-queue
             (or (agent-ide--session-metadata-get session :stream-renderer)
@@ -1874,8 +2578,48 @@ When VERBATIM is non-nil, preserve trailing whitespace for draft restoration."
          (agent-ide-renderer--freeze-region start (point))
          (set-marker (agent-ide-session-current-stream-marker session) (point)))))))
 
+(defun agent-ide-renderer--finalize-thought-stream (session)
+  "Finalize active Thinking card heading and accent bar for SESSION."
+  (when (eq (agent-ide-session-current-stream-kind session) 'thought)
+    (let ((buffer (agent-ide-session-buffer session))
+          (button (agent-ide--session-metadata-get session :current-thought-button))
+          (overlay (agent-ide--session-metadata-get session :current-stream-overlay))
+          (block-start (agent-ide--session-metadata-get session :current-thought-block-start))
+          (started-at (agent-ide--session-metadata-get session :current-thought-started-at)))
+      (when (and (buffer-live-p buffer) (overlayp overlay) (overlay-buffer overlay))
+        (with-current-buffer buffer
+          (agent-ide-renderer--writable
+            (let* ((start (overlay-start overlay))
+                   (end (overlay-end overlay))
+                   (text (string-trim (buffer-substring-no-properties start end)))
+                   (lines (if (string-empty-p text) 0
+                            (1+ (cl-count ?\n text))))
+                   (duration (when (numberp started-at)
+                               (- (float-time) started-at)))
+                   (collapsed (overlay-get overlay 'invisible))
+                   (bstart (and (markerp block-start) (marker-buffer block-start)
+                                (marker-position block-start))))
+              (when (and bstart (< bstart end))
+                (put-text-property bstart end 'line-prefix
+                                   (agent-ide-renderer--card-bar 'muted))
+                (put-text-property bstart end 'wrap-prefix
+                                   (agent-ide-renderer--card-wrap-prefix 'muted))
+                (put-text-property bstart end 'agent-ide-card-kind 'muted))
+              (when (and button (button-start button))
+                (button-put button 'agent-ide-thinking-meta
+                            (list :streaming nil :duration duration :line-count lines))
+                (button-put button 'display
+                            (agent-ide-renderer--thinking-heading-display
+                             nil collapsed duration lines)))))))
+      (when (markerp block-start)
+        (set-marker block-start nil))
+      (agent-ide--session-metadata-put session :current-thought-button nil)
+      (agent-ide--session-metadata-put session :current-thought-block-start nil)
+      (agent-ide--session-metadata-put session :current-thought-started-at nil))))
+
 (defun agent-ide-renderer-reset-stream (session)
   "Flush pending Markdown and reset SESSION stream grouping."
+  (agent-ide-renderer--finalize-thought-stream session)
   (when-let* ((state (agent-ide--session-metadata-get session :stream-renderer)))
     (unwind-protect
         (agent-ide-stream-flush state t)
@@ -2009,6 +2753,56 @@ When OPTION-ID is nil, cancel the request.  Reject repeated responses."
   "Insert approval LABEL."
   (insert (propertize label 'face 'agent-ide-approval-label-face)))
 
+(defun agent-ide-renderer--update-tool-status-in-place (session record status duration)
+  "Update RECORD's visual heading icon, duration, and left accent bar in-place.
+Does not alter buffer characters, open expanded outputs, overlays, or point."
+  (let ((buffer (agent-ide-session-buffer session))
+        (start-m (plist-get record :start))
+        (end-m (plist-get record :end)))
+    (when (and (buffer-live-p buffer)
+               (markerp start-m) (markerp end-m)
+               (eq (marker-buffer start-m) buffer)
+               (eq (marker-buffer end-m) buffer))
+      (with-current-buffer buffer
+        (let* ((start (marker-position start-m))
+               (end (marker-position end-m))
+               (kind (agent-ide-renderer--status-kind status))
+               (heading-pos (or (next-single-property-change start 'agent-ide-fold-button nil end)
+                                start))
+               (button (or (get-text-property start 'agent-ide-fold-button)
+                           (and (< heading-pos end)
+                                (get-text-property heading-pos 'agent-ide-fold-button))))
+               (overlay (or (get-text-property start 'agent-ide-fold-overlay)
+                            (and (< heading-pos end)
+                                 (get-text-property heading-pos 'agent-ide-fold-overlay))))
+               (collapsed (and (overlayp overlay) (overlay-get overlay 'invisible)))
+               (card-start (if (and (< start end) (eq (char-after start) ?\n))
+                               (1+ start)
+                             start)))
+          (agent-ide-renderer--writable
+            (when (< card-start end)
+              (let ((pos card-start))
+                (while (< pos end)
+                  (let* ((next (or (next-single-property-change pos 'face nil end) end))
+                         (faces (get-text-property pos 'face))
+                         (is-output (or (eq faces 'agent-ide-card-output-face)
+                                        (and (listp faces)
+                                             (memq 'agent-ide-card-output-face faces))))
+                         (surface (if is-output 'agent-ide-card-output-face 'agent-ide-card-face)))
+                    (put-text-property pos next 'line-prefix
+                                       (agent-ide-renderer--card-bar kind surface))
+                    (put-text-property pos next 'wrap-prefix
+                                       (agent-ide-renderer--card-wrap-prefix kind surface))
+                    (put-text-property pos next 'agent-ide-card-kind kind)
+                    (setq pos next)))))
+            (when (and button (button-start button) (button-get button 'agent-ide-tool-card))
+              (let ((title (or (plist-get record :title) "Tool call")))
+                (button-put button 'agent-ide-tool-meta
+                            (list :title title :status status :duration duration))
+                (button-put button 'display
+                            (agent-ide-renderer--tool-heading-display
+                             title status duration collapsed))))))))))
+
 (defun agent-ide-renderer-update-tool
     (session key title body &optional status style expanded-output collapsed)
   "Insert or update SESSION tool KEY, preserving unchanged display state.
@@ -2022,7 +2816,18 @@ button contents and COLLAPSED hides the compact body."
                     (eq (marker-buffer (plist-get record :start))
                         (agent-ide-session-buffer session))
                     (eq (marker-buffer (plist-get record :end))
-                        (agent-ide-session-buffer session)))))
+                        (agent-ide-session-buffer session))))
+         (now (float-time))
+         (started-at (or (and record (plist-get record :started-at)) now))
+         (finished-at
+          (cond
+           ((and record (plist-get record :finished-at))
+            (plist-get record :finished-at))
+           ((and status (agent-ide-renderer--terminal-status-p status)
+                 (not (agent-ide--session-metadata-get session :replaying)))
+            now)))
+         (duration (when (and started-at finished-at)
+                     (max 0.0 (- finished-at started-at)))))
     (when record
       (setq title (or title (plist-get record :title))
             body (if (or (null body) (string-empty-p (string-trim body)))
@@ -2031,6 +2836,7 @@ button contents and COLLAPSED hides the compact body."
             collapsed (or collapsed (plist-get record :collapsed))
             style (or style (plist-get record :style)))
       (when (and expanded-output (stringp body)
+                 (not (string-empty-p (string-trim body)))
                  (not (string-match-p "\\[expand\\]" body)))
         (setq body (concat (string-trim-right body) " [expand]"))))
     (setq style (or style 'tool) body (or body ""))
@@ -2042,14 +2848,25 @@ button contents and COLLAPSED hides the compact body."
              (equal collapsed (plist-get record :collapsed))
              (or (not (eq style 'foldable))
                  (equal status (plist-get record :status))))
-        ;; Status is metadata in compact blocks: keep buttons, open output,
-        ;; overlays and point intact when only the status has changed.
+        ;; Status-only update in compact cards: update icon, duration, and left
+        ;; bar in-place without rebuilding or closing expanded output.
         (unless (equal status (plist-get record :status))
-          (agent-ide-renderer--put-tool-record
-           session key (plist-put record :status status))
+          (setq record (plist-put record :status status))
+          (when finished-at
+            (setq record (plist-put record :finished-at finished-at)))
+          (agent-ide-renderer--put-tool-record session key record)
+          (agent-ide-renderer--update-tool-status-in-place
+           session record status duration)
+          (agent-ide-renderer-refresh-activity-bar session)
           (agent-ide--touch-session session)
           (agent-ide--notify-sessions-changed))
       (agent-ide-renderer-reset-stream session)
+      (unless (or live (member key '("plan" "available-commands"))
+                  (and record (plist-get record :permission))
+                  (agent-ide--session-metadata-get session :replaying))
+        (agent-ide--session-metadata-put
+         session :turn-tool-count
+         (1+ (or (agent-ide--session-metadata-get session :turn-tool-count) 0))))
       (with-current-buffer (agent-ide-session-buffer session)
         (let* ((insert-pos (agent-ide-renderer--insert-position session))
                (restore-point (agent-ide-renderer--input-point-marker session)))
@@ -2070,16 +2887,19 @@ button contents and COLLAPSED hides the compact body."
                 (if (eq style 'foldable)
                     (agent-ide-renderer--insert-foldable-block
                      (or title "Tool call") body :status status :collapsed t
-                     :face 'agent-ide-tool-face :key key)
+                     :face 'agent-ide-card-title-face :key key)
                   (agent-ide-renderer--insert-codex-tool-block
                    title body key collapsed expanded-output
-                   (and expanded-output (string-match-p "\\[open diff\\]" body))))
+                   (and expanded-output (string-match-p "\\[open diff\\]" body))
+                   status duration))
                 (set-marker (plist-get record :start) start)
                 (set-marker (plist-get record :end) (point))
                 (dolist (pair (list (cons :title title) (cons :body body)
                                    (cons :status status) (cons :style style)
                                    (cons :expanded-output expanded-output)
-                                   (cons :collapsed collapsed)))
+                                   (cons :collapsed collapsed)
+                                   (cons :started-at started-at)
+                                   (cons :finished-at finished-at)))
                   (setq record (plist-put record (car pair) (cdr pair))))
                 (when (plist-get record :permission)
                   (setq record (plist-put record :pending nil))
@@ -2087,12 +2907,13 @@ button contents and COLLAPSED hides the compact body."
                   (setq record (plist-put record :respond-fn nil)))
                 (agent-ide-renderer--put-tool-record session key record)))
             (agent-ide-renderer--restore-input-point-marker restore-point))
+          (agent-ide-renderer-refresh-activity-bar session)
           (agent-ide--touch-session session)
           (agent-ide--notify-sessions-changed))))))
 
 (defun agent-ide-renderer-insert-permission
     (session key title body options respond-fn)
-  "Render a permission request in SESSION.
+  "Render a permission request in SESSION as a warm tinted approval card.
 KEY identifies the block.  TITLE and BODY are text.  OPTIONS are ACP
 permission options.  RESPOND-FN receives the chosen option id."
   (agent-ide-renderer-reset-stream session)
@@ -2115,59 +2936,73 @@ permission options.  RESPOND-FN receives the chosen option id."
             (delete-region (marker-position (plist-get record :start))
                            (marker-position (plist-get record :end))))
           (goto-char insert-pos)
-          (let ((start (point)))
+          (let ((start (point))
+                card-start)
             (insert "\n")
+            (setq card-start (point))
             (insert (propertize "[Approval required]"
-                                'face 'agent-ide-approval-header-face))
-            (insert "\n\n")
+                                'face 'agent-ide-approval-header-face
+                                'display (propertize "⚠ Approval required"
+                                                     'face '(agent-ide-approval-header-face
+                                                             agent-ide-approval-card-face))))
+            (insert "\n")
             (when (and body (not (string-empty-p (string-trim body))))
               (let ((command (or title body)))
                 (agent-ide-renderer--insert-approval-label
                  "Run the following command?")
-                (insert "\n\n    ")
-                (insert (propertize command 'face 'agent-ide-tool-face))
-                (insert "\n\n")
+                (insert "\n")
+                (insert "    ")
+                (insert (propertize command 'face 'agent-ide-card-title-face))
+                (insert "\n")
                 (unless (string= (string-trim body) (string-trim command))
-                  (insert (string-trim-right body))
-                  (insert "\n\n"))))
-              (dolist (option (append options nil))
-                (let* ((option-id
-                        (agent-ide-renderer--permission-option-id option))
-                       (label (agent-ide-renderer--permission-option-label
-                               option)))
-                  (insert-text-button
-                   (format "[%s]" label)
-                   'follow-link t
-                   'keymap agent-ide-action-button-map
-                   'action (lambda (_button)
-                             (agent-ide-renderer-respond-permission
-                              session key option-id)))
-                  (insert "\n")))
-              (insert-text-button
-               "[cancel]"
-               'follow-link t
-               'keymap agent-ide-action-button-map
-               'action (lambda (_button)
-                         (agent-ide-renderer-respond-permission
-                          session key nil)))
-              (insert "\n")
-              (agent-ide-renderer--freeze-region start (point))
-              (agent-ide-renderer--put-tool-record
-               session key (list :start (copy-marker start nil)
-                                 :end (copy-marker (point) nil)
-                                 :permission t
-                                 :pending t
-                                 :permission-sequence permission-sequence
-                                 :options (append options nil)
-                                 :respond-fn respond-fn
-                                 :title (or title "Approval"))))))
-        (agent-ide-renderer--restore-input-point-marker restore-point)
-        (agent-ide-renderer--sync-following-window-points session)
-        (agent-ide--touch-session session)
-        (agent-ide--notify-sessions-changed)
-        (message
-         (concat "Approval required: C-c C-a allow; "
-                 "C-u C-c C-a always; C-c C-d decline; C-c C-p options")))))
+                  (insert (propertize (string-trim-right body)
+                                      'face 'agent-ide-card-meta-face))
+                  (insert "\n"))))
+            (dolist (option (append options nil))
+              (let* ((option-id
+                      (agent-ide-renderer--permission-option-id option))
+                     (label (agent-ide-renderer--permission-option-label
+                             option)))
+                (insert-text-button
+                 (format "[%s]" label)
+                 'follow-link t
+                 'face 'agent-ide-card-action-face
+                 'keymap agent-ide-action-button-map
+                 'action (lambda (_button)
+                           (agent-ide-renderer-respond-permission
+                            session key option-id)))
+                (insert "  ")))
+            (insert-text-button
+             "[cancel]"
+             'follow-link t
+             'face 'agent-ide-card-action-face
+             'keymap agent-ide-action-button-map
+             'action (lambda (_button)
+                       (agent-ide-renderer-respond-permission
+                        session key nil)))
+            (insert "\n")
+            (insert (propertize "C-c C-a allow · C-u C-c C-a always · C-c C-d decline · C-c C-p options\n"
+                                'face 'agent-ide-card-meta-face))
+            (agent-ide-renderer--apply-card-style
+             card-start (point) 'running 'agent-ide-approval-card-face)
+            (agent-ide-renderer--freeze-region start (point))
+            (agent-ide-renderer--put-tool-record
+             session key (list :start (copy-marker start nil)
+                               :end (copy-marker (point) nil)
+                               :permission t
+                               :pending t
+                               :permission-sequence permission-sequence
+                               :options (append options nil)
+                               :respond-fn respond-fn
+                               :title (or title "Approval"))))))
+      (agent-ide-renderer--restore-input-point-marker restore-point)
+      (agent-ide-renderer--sync-following-window-points session)
+      (agent-ide-renderer-refresh-activity-bar session)
+      (agent-ide--touch-session session)
+      (agent-ide--notify-sessions-changed)
+      (message
+       (concat "Approval required: C-c C-a allow; "
+               "C-u C-c C-a always; C-c C-d decline; C-c C-p options")))))
 
 (provide 'agent-ide-renderer)
 

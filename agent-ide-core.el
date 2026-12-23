@@ -175,6 +175,16 @@
 (defun agent-ide--set-status (session status)
   "Set SESSION status to STATUS."
   (when (agent-ide-session-p session)
+    (let ((prev (downcase (or (agent-ide-session-status session) "")))
+          (next (downcase (or status ""))))
+      (cond
+       ((and (member next '("running" "working"))
+             (not (member prev '("running" "working" "interrupting"))))
+        (agent-ide--session-metadata-put session :turn-start-time (float-time))
+        (agent-ide--session-metadata-put session :turn-tool-count 0))
+       ((member next '("idle" "disconnected" "failed"))
+        (agent-ide--session-metadata-put session :turn-start-time nil)
+        (agent-ide--session-metadata-put session :turn-tool-count 0))))
     (setf (agent-ide-session-status session) status)
     (agent-ide--touch-session session)
     (when-let* ((buffer (agent-ide-session-buffer session)))
@@ -182,6 +192,8 @@
         (with-current-buffer buffer
           (when (fboundp 'agent-ide-renderer-refresh-placeholder)
             (agent-ide-renderer-refresh-placeholder session))
+          (when (fboundp 'agent-ide-renderer-refresh-activity-bar)
+            (agent-ide-renderer-refresh-activity-bar session))
           (force-mode-line-update t))))
     (agent-ide--notify-sessions-changed)))
 

@@ -391,6 +391,130 @@
                   (kill-buffer visiting))))))
       (delete-directory dir t))))
 
+;;; Compact card timeline & live activity bar tests
+
+(ert-deftest agent-ide-card-timeline-updates-status-in-place-and-stacks-tightly ()
+  "Tool cards update status icon and left accent bar in-place without blank gaps."
+  (with-temp-buffer
+    (agent-ide-session-mode)
+    (let ((session (agent-ide-queue-test--session)))
+      (agent-ide-renderer-update-tool
+       session "t1" "Ran command" "  $ ls\n  └ output: 1 line [expand]" "running" nil "ok")
+      (goto-char (point-min))
+      (search-forward "* Ran command")
+      (let ((button (button-at (line-beginning-position))))
+        (should (string-match-p "● Running command" (button-get button 'display)))
+        (should (eq (get-text-property (line-beginning-position) 'agent-ide-card-kind) 'running))
+        ;; Status transition updates display and bar in-place.
+        (agent-ide-renderer-update-tool session "t1" nil nil "completed")
+        (should (string-match-p "✓ Ran command" (button-get button 'display)))
+        (should (eq (get-text-property (line-beginning-position) 'agent-ide-card-kind) 'done))
+        ;; Failed transition shows error icon and kind.
+        (agent-ide-renderer-update-tool session "t1" nil nil "failed")
+        (should (string-match-p "✗ Ran command" (button-get button 'display)))
+        (should (eq (get-text-property (line-beginning-position) 'agent-ide-card-kind) 'error))))))
+
+(ert-deftest agent-ide-plan-card-shows-progress-and-semantic-icons ()
+  "Plan updates render progress ratio and semantic checklist icons."
+  (with-temp-buffer
+    (agent-ide-session-mode)
+    (let ((session (agent-ide-queue-test--session)))
+      (agent-ide-transcript-handle-notification
+       session
+       '((method . "session/update")
+         (params . ((update . ((sessionUpdate . "plan")
+                               (entries . [((content . "Inspect") (status . "completed"))
+                                           ((content . "Implement") (status . "in_progress"))
+                                           ((content . "Verify") (status . "pending"))])))))))
+      (goto-char (point-min))
+      (should (search-forward "* Plan · 1/3" nil t))
+      (should (search-forward "✓ Inspect" nil t))
+      (should (search-forward "▸ Implement" nil t))
+      (should (search-forward "○ Verify" nil t)))))
+
+(ert-deftest agent-ide-activity-bar-shows-while-busy-and-clears-when-idle ()
+  "Live activity bar renders active phase and step count while running and clears when idle."
+  (with-temp-buffer
+    (agent-ide-session-mode)
+    (let ((session (agent-ide-queue-test--session))
+          (agent-ide-activity-bar-enable t)
+          (agent-ide-activity-bar-interval nil))
+      (should-not (agent-ide--session-metadata-get session :activity-overlay))
+      (agent-ide--set-status session "running")
+      (agent-ide-renderer-update-tool session "cmd-1" "Ran command" "  $ make test" "running")
+      (let* ((ov (agent-ide--session-metadata-get session :activity-overlay))
+             (str (and (overlayp ov) (overlay-get ov 'before-string))))
+        (should (overlayp ov))
+        (should (string-match-p "Running · Running command" str))
+        (should (string-match-p "1 step" str))
+        (should (string-match-p "\\[C-c C-c stop\\]" str)))
+      (agent-ide--set-status session "idle")
+      (should-not (agent-ide--session-metadata-get session :activity-overlay)))))
+
+(ert-deftest agent-ide-tool-card-omits-duplicate-body-and-puts-expand-on-heading ()
+  "Tools whose summary repeats the heading render on one line with an inline output chip."
+  (with-temp-buffer
+    (agent-ide-session-mode)
+    (let ((session (agent-ide-queue-test--session))
+          (cmd "emacsclient --eval '(agent-ide-reload-all)'"))
+      (agent-ide-transcript--render-tool
+       session
+       `((sessionUpdate . "tool_call")
+         (toolCallId . "cmd-dup")
+         (title . ,cmd)
+         (status . "in_progress")))
+      (agent-ide-transcript--render-tool-update
+       session
+       `((sessionUpdate . "tool_call_update")
+         (toolCallId . "cmd-dup")
+         (title . ,cmd)
+         (status . "completed")
+         (content . "\"Reloaded 20/20 files ✓\"")))
+      (goto-char (point-min))
+      (should (search-forward (concat "* " cmd) nil t))
+      ;; No duplicate second line!
+      (should-not (search-forward (concat "└ " cmd) nil t))
+      ;; Inline [expand] chip lives right on the heading line and expands/collapses cleanly.
+      (goto-char (point-min))
+      (should (search-forward "[expand]" nil t))
+      (let ((btn (button-at (1- (point)))))
+        (should (equal (button-get btn 'display) "[1 line]"))
+        (agent-ide-renderer-toggle-expand-at-point btn)
+        (should (equal (button-get btn 'display) "[collapse]"))
+        (should (string-match-p "Reloaded 20/20 files" (buffer-string)))
+        (agent-ide-renderer-toggle-expand-at-point btn)
+        (should (equal (button-get btn 'display) "[1 line]"))))))
+
+(ert-deftest agent-ide-auto-expanded-diff-stays-before-later-permission-and-reply ()
+  "Auto-expanded diff must not push later permissions or assistant replies above it."
+  (with-temp-buffer
+    (agent-ide-session-mode)
+    (let ((session (agent-ide-queue-test--session)))
+      ;; Simulate a submitted turn so `:active-input-boundary-marker' is active.
+      (agent-ide-freeze-user-prompt session "edit file")
+      (agent-ide-transcript--render-tool
+       session
+       '((sessionUpdate . "tool_call")
+         (toolCallId . "diff-1")
+         (status . "completed")
+         (content . [((type . "diff")
+                      (path . "a.el")
+                      (diff . "--- a/a.el\n+++ b/a.el\n@@ -1 +1 @@\n-old-line\n+new-line"))])))
+      (agent-ide-renderer-insert-permission
+       session "perm-1" "run test" "Command: run test"
+       [((optionId . "allow") (name . "Allow"))] #'ignore)
+      (agent-ide-renderer-append-stream-chunk session 'message "Final answer here.")
+      (agent-ide-renderer-finish-stream session)
+      (let* ((text (buffer-string))
+             (diff-pos (string-match-p "\\+new-line" text))
+             (perm-pos (string-match-p "\\[Approval required\\]" text))
+             (reply-pos (string-match-p "Final answer here\\." text)))
+        (should diff-pos)
+        (should perm-pos)
+        (should reply-pos)
+        (should (< diff-pos perm-pos))
+        (should (< perm-pos reply-pos))))))
+
 (provide 'agent-ide-queue-test)
 
 ;;; agent-ide-queue-test.el ends here

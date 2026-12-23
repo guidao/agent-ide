@@ -179,12 +179,12 @@ Return the created queue item plist."
           (cond
            (busy
             (agent-ide-queue--action-button
-             "[steer]" 'link
+             "[steer]" 'agent-ide-card-action-face
              "Interrupt the current turn and send the next queued prompt now"
              (lambda () (agent-ide-queue--steer-item session (car items)))))
            (ready
             (agent-ide-queue--action-button
-             "[send next]" 'link
+             "[send next]" 'agent-ide-card-action-face
              "Send the next queued prompt now"
              (lambda () (agent-ide-queue--send-next session))))))
          (clear-btn
@@ -192,7 +192,8 @@ Return the created queue item plist."
            "[clear]" 'agent-ide-muted-face
            "Clear all queued prompts"
            (lambda () (agent-ide-queue--clear session))))
-         (header (concat header-title
+         (bar (agent-ide-renderer--card-bar (if steer-pending 'running 'muted)))
+         (header (concat bar header-title
                          (when primary-btn (concat "  " primary-btn))
                          "  " clear-btn))
          (index 0)
@@ -202,19 +203,22 @@ Return the created queue item plist."
              (setq index (1+ index))
              (let* ((prefix (if (plist-get item :steer) "  ⚡ " (format "  %d. " index)))
                     (preview (propertize (agent-ide-queue--preview-text item)
-                                         'face 'agent-ide-muted-face))
+                                         'face 'agent-ide-card-meta-face))
                     (edit-btn (agent-ide-queue--action-button
-                               "[edit]" 'link
+                               "[edit]" 'agent-ide-card-action-face
                                "Pop this prompt back into the input box for editing"
                                (lambda () (agent-ide-queue--pop-item session item))))
                     (del-btn (agent-ide-queue--action-button
-                              "[×]" 'agent-ide-muted-face
+                              "[×]" 'agent-ide-card-meta-face
                               "Remove this prompt from the queue"
                               (lambda () (agent-ide-queue--remove-item session item)))))
-               (concat (propertize prefix 'face (if (plist-get item :steer) 'warning 'agent-ide-muted-face))
+               (concat bar
+                       (propertize prefix 'face (if (plist-get item :steer) 'warning 'agent-ide-card-meta-face))
                        preview "  " edit-btn " " del-btn)))
-           items)))
-    (concat "\n" header "\n" (string-join lines "\n") "\n")))
+           items))
+         (banner (concat header "\n" (string-join lines "\n") "\n")))
+    (add-face-text-property 0 (length banner) 'agent-ide-card-face 'append banner)
+    banner))
 
 (defun agent-ide-queue-refresh (session)
   "Refresh SESSION's queued prompt banner above the active input box."
@@ -237,6 +241,7 @@ Return the created queue item plist."
                   (move-overlay overlay pos pos (current-buffer))
                 (setq overlay (make-overlay pos pos (current-buffer) t nil))
                 (overlay-put overlay 'agent-ide-queue t)
+                (overlay-put overlay 'priority 20)
                 (agent-ide--session-metadata-put session :queue-overlay overlay))
               (overlay-put overlay 'before-string
                            (agent-ide-queue--format-banner session items)))))))))

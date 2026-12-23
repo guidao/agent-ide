@@ -527,19 +527,26 @@ When CONTROLS is non-nil, append inline diff action buttons."
   (agent-ide-transcript--nonblank-string
    (agent-ide-transcript--tool-body tool-call)))
 
-(defun agent-ide-transcript--tool-summary-text (tool-call)
-  "Return compact summary text for TOOL-CALL."
+(defun agent-ide-transcript--tool-summary-text (tool-call &optional heading-title)
+  "Return compact summary text for TOOL-CALL.
+When HEADING-TITLE is non-nil, prefer a candidate distinct from it."
   (let* ((raw (map-elt tool-call 'rawInput))
          (input (when raw
                   (seq-some
                    (lambda (key)
                      (agent-ide-transcript--command-string (map-elt raw key)))
-                   '(query queries pattern path file url)))))
-    (or (agent-ide-transcript--nonblank-string (map-elt tool-call 'title))
-        input
-        (agent-ide-transcript--nonblank-string (map-elt tool-call 'name))
-        (agent-ide-transcript--nonblank-string (map-elt tool-call 'toolName))
-        (agent-ide-transcript--nonblank-string (map-elt tool-call 'kind)))))
+                   '(query queries pattern path file url))))
+         (candidates
+          (delq nil
+                (list input
+                      (agent-ide-transcript--nonblank-string (map-elt tool-call 'title))
+                      (agent-ide-transcript--nonblank-string (map-elt tool-call 'name))
+                      (agent-ide-transcript--nonblank-string (map-elt tool-call 'toolName))
+                      (agent-ide-transcript--nonblank-string (map-elt tool-call 'kind))))))
+    (or (and heading-title
+             (seq-find (lambda (candidate) (not (equal candidate heading-title)))
+                       candidates))
+        (car candidates))))
 
 (defun agent-ide-transcript--tool-summary-body (summary detail)
   "Return compact body for SUMMARY and optional DETAIL."
@@ -547,10 +554,11 @@ When CONTROLS is non-nil, append inline diff action buttons."
           (or summary "Tool call")
           (if detail " [expand]" "")))
 
-(defun agent-ide-transcript--codex-tool-display (tool-call &optional update-only)
+(defun agent-ide-transcript--codex-tool-display (tool-call &optional update-only existing-title)
   "Return plist display data for TOOL-CALL in a Codex-like style.
 When UPDATE-ONLY is non-nil, omit fallback titles so the renderer keeps the
-existing tool heading."
+existing tool heading.  EXISTING-TITLE is the heading already rendered for
+this tool, used to avoid repeating the title in the body."
   (let* ((agent-ide-transcript--diff-cache (make-hash-table :test 'eq))
          (raw (map-elt tool-call 'rawInput))
          (content (map-elt tool-call 'content))
@@ -559,7 +567,15 @@ existing tool heading."
          (command (agent-ide-transcript--raw-command-string raw))
          (tool-id (agent-ide-transcript--tool-id tool-call))
          (title (agent-ide-transcript--tool-title tool-call))
-         (summary (agent-ide-transcript--tool-summary-text tool-call)))
+         (resolved-title (and (not update-only)
+                              (not (agent-ide-transcript--tool-title-id-p
+                                    title
+                                    tool-id))
+                              (or title
+                                  (agent-ide-transcript--tool-summary-text tool-call)
+                                  "Tool call")))
+         (heading (or resolved-title existing-title))
+         (summary (agent-ide-transcript--tool-summary-text tool-call heading)))
     (cond
      (diffs
       (list :title (format "Prepared %d file %s"
@@ -582,14 +598,13 @@ existing tool heading."
                      "\n")
               :expanded-output output)))
      (t
-      (let ((detail (agent-ide-transcript--tool-detail-text tool-call)))
-        (list :title (and (not update-only)
-                          (not (agent-ide-transcript--tool-title-id-p
-				title
-				tool-id))
-                          (or title summary "Tool call"))
-              :body (when (or summary (and detail (not update-only)))
-                      (agent-ide-transcript--tool-summary-body summary detail))
+      (let* ((detail (agent-ide-transcript--tool-detail-text tool-call))
+             (duplicate-p (and heading summary (equal summary heading))))
+        (list :title resolved-title
+              :body (cond
+                     (duplicate-p nil)
+                     ((or summary (and detail (not update-only)))
+                      (agent-ide-transcript--tool-summary-body summary detail)))
               :expanded-output detail))))))
 
 (defun agent-ide-transcript--tool-title-id-p (title tool-id)
@@ -664,7 +679,10 @@ ACP `tool_call_update' events report arguments in their `title' field."
 (defun agent-ide-transcript--render-tool-update (session update)
   "Render ACP tool UPDATE for SESSION."
   (let* ((tool-id (agent-ide-transcript--tool-id update))
-         (display (agent-ide-transcript--codex-tool-display update t)))
+         (existing (agent-ide-renderer--tool-record session tool-id))
+         (existing-title (and existing (plist-get existing :title)))
+         (display (agent-ide-transcript--codex-tool-display
+                   update t existing-title)))
     (agent-ide-renderer-update-tool
      session
      tool-id
@@ -674,22 +692,60 @@ ACP `tool_call_update' events report arguments in their `title' field."
      nil
      (plist-get display :expanded-output))))
 
-(defun agent-ide-transcript--format-plan (entries)
-  "Return readable plan ENTRIES."
+(defun agent-ide-transcript--plan-entries (entries)
+  "Return ENTRIES as a list when it represents a sequence of plan items."
   (cond
-   ((vectorp entries)
-    (mapconcat (lambda (entry)
-                 (format "- %s%s"
-                         (or (map-elt entry 'content)
-                             (map-elt entry 'text)
-                             (format "%S" entry))
-                         (if-let* ((status (map-elt entry 'status)))
-                             (format " [%s]" status)
-                           "")))
-               (append entries nil)
-               "\n"))
-   ((stringp entries) entries)
-   (t (format "%S" entries))))
+   ((vectorp entries) (append entries nil))
+   ((and (listp entries)
+         (not (agent-ide-transcript--alist-object-p entries)))
+    entries)
+   (t nil)))
+
+(defun agent-ide-transcript--plan-title (entries)
+  "Return a Plan heading with progress count when ENTRIES is a sequence."
+  (let ((items (agent-ide-transcript--plan-entries entries)))
+    (if (not items)
+        "Plan"
+      (let* ((total (length items))
+             (done (cl-count-if
+                    (lambda (entry)
+                      (and (listp entry)
+                           (member (downcase (or (map-elt entry 'status) ""))
+                                   '("completed" "done"))))
+                    items)))
+        (format "Plan · %d/%d" done total)))))
+
+(defun agent-ide-transcript--format-plan (entries)
+  "Return styled, readable plan ENTRIES with semantic status icons."
+  (let ((items (agent-ide-transcript--plan-entries entries)))
+    (cond
+     (items
+      (mapconcat
+       (lambda (entry)
+         (let* ((text (or (and (listp entry) (map-elt entry 'content))
+                          (and (listp entry) (map-elt entry 'text))
+                          (format "%S" entry)))
+                (status (downcase (or (and (listp entry) (map-elt entry 'status)) ""))))
+           (pcase status
+             ((or "completed" "done")
+              (concat "  "
+                      (propertize "✓" 'face 'agent-ide-card-bar-done-face)
+                      " "
+                      (propertize text 'face 'agent-ide-plan-done-face)))
+             ((or "in_progress" "in-progress" "running")
+              (concat "  "
+                      (propertize "▸" 'face 'agent-ide-card-bar-running-face)
+                      " "
+                      (propertize text 'face 'agent-ide-plan-active-face)))
+             (_
+              (concat "  "
+                      (propertize "○" 'face 'agent-ide-card-bar-muted-face)
+                      " "
+                      (propertize text 'face 'agent-ide-plan-pending-face))))))
+       items
+       "\n"))
+     ((stringp entries) entries)
+     (t (format "%S" entries)))))
 
 (defun agent-ide-transcript-handle-notification (session notification)
   "Handle ACP NOTIFICATION for SESSION."
@@ -777,12 +833,13 @@ Called only after a successful load.  Historical messages never run live hooks."
          ("tool_call_update"
           (agent-ide-transcript--render-tool-update session update))
          ("plan"
-          (agent-ide-renderer-update-tool
-           session
-           "plan"
-           "Plan"
-           (agent-ide-transcript--format-plan (map-elt update 'entries))
-           nil))
+          (let ((entries (map-elt update 'entries)))
+            (agent-ide-renderer-update-tool
+             session
+             "plan"
+             (agent-ide-transcript--plan-title entries)
+             (agent-ide-transcript--format-plan entries)
+             nil)))
          ("available_commands_update"
           (agent-ide--session-metadata-put
            session :available-commands (map-elt update 'availableCommands))
