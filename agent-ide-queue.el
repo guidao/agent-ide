@@ -218,7 +218,7 @@ Return the created queue item plist."
            items))
          (banner (concat header "\n" (string-join lines "\n") "\n")))
     (add-face-text-property 0 (length banner) 'agent-ide-card-face 'append banner)
-    banner))
+    (concat banner (propertize "\n" 'face 'agent-ide-spacer-face))))
 
 (defun agent-ide-queue-refresh (session)
   "Refresh SESSION's queued prompt banner above the active input box."

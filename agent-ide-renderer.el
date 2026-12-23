@@ -123,6 +123,11 @@
   "Subtle surface face for the live execution activity bar above the prompt."
   :group 'agent-ide)
 
+(defface agent-ide-spacer-face
+  '((t :height 0.55 :extend t))
+  "Default-background spacer face separating overlays from the input box."
+  :group 'agent-ide)
+
 (defface agent-ide-card-title-face
   '((t :weight semi-bold))
   "Face for execution card headings."
@@ -426,6 +431,8 @@ When nil or zero, the icon is displayed without animation.")
                    `((t :inherit nil :background ,approval-bg :extend t)))
     (face-spec-set 'agent-ide-activity-bar-face
                    `((t :inherit nil :background ,activity-bg :extend t)))
+    (face-spec-set 'agent-ide-spacer-face
+                   `((t :inherit nil :background ,bg :foreground ,bg :height 0.55 :extend t)))
     (face-spec-set 'agent-ide-card-title-face
                    `((t :inherit nil :foreground ,fg :background unspecified :weight normal)))
     (face-spec-set 'agent-ide-card-meta-face
@@ -2521,7 +2528,7 @@ Use a compact text fallback in terminals and builds without PNG support."
                        (when action (concat "  " action))
                        "\n")))
     (add-face-text-property 0 (length line) 'agent-ide-activity-bar-face 'append line)
-    line))
+    (concat line (propertize "\n" 'face 'agent-ide-spacer-face))))
 
 (defun agent-ide-renderer-clear-activity-bar (session)
   "Delete SESSION's live execution activity bar overlay, if any."
