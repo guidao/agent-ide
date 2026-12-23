@@ -319,6 +319,7 @@ When nil or zero, the icon is displayed without animation.")
 (defvar agent-ide-status-placeholder-text-alist
   '(("interrupting" . "Interrupting...")
     ("creating-session" . "Creating session...")
+    ("forking" . "Forking session...")
     ("resuming" . "Restoring session...")
     ("disconnected" . "Disconnected — C-c C-z to resume")
     ("initializing" . "Initializing..."))
@@ -2400,7 +2401,7 @@ Use a compact text fallback in terminals and builds without PNG support."
        (agent-ide--session-live-p session)
        (member (downcase (or (agent-ide-session-status session) ""))
                '("running" "working" "interrupting"
-                 "initializing" "creating-session" "resuming"))))
+                 "initializing" "creating-session" "forking" "resuming"))))
 
 (defun agent-ide-renderer--activity-spinner-glyph ()
   "Return the current spinner glyph for the live activity bar."
@@ -2479,6 +2480,8 @@ Use a compact text fallback in terminals and builds without PNG support."
             (propertize "Initializing ACP…" 'face 'agent-ide-card-title-face))
            ((equal status "creating-session")
             (propertize "Creating session…" 'face 'agent-ide-card-title-face))
+           ((equal status "forking")
+            (propertize "Forking session…" 'face 'agent-ide-card-title-face))
            ((equal status "resuming")
             (propertize "Restoring session…" 'face 'agent-ide-card-title-face))
            (active-tool

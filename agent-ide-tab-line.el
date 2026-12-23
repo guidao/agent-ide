@@ -547,7 +547,7 @@ When nil, derive automatically from the current theme."
      (cons "●" 'agent-ide-tab-line-status-ask))
     ("failed"
      (cons "●" 'agent-ide-tab-line-status-failed))
-    ((or "starting" "initializing" "creating-session" "resuming" "interrupting")
+    ((or "starting" "initializing" "creating-session" "forking" "resuming" "interrupting")
      (cons "●" 'agent-ide-tab-line-status-pending))
     (_
      (cons "○" 'agent-ide-tab-line-status-idle))))
@@ -567,7 +567,7 @@ When nil, derive automatically from the current theme."
      (list :color (agent-ide-tab-line--face-fg-hex
                    'error (if dark-p "#f87171" "#dc2626"))
            :filled t :halo t))
-    ((or "starting" "initializing" "creating-session" "resuming" "interrupting")
+    ((or "starting" "initializing" "creating-session" "forking" "resuming" "interrupting")
      (list :color (agent-ide-tab-line--face-fg-hex
                    'font-lock-constant-face (if dark-p "#60a5fa" "#2563eb"))
            :filled t :halo t))

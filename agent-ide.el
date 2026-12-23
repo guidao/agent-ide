@@ -133,6 +133,7 @@ PROMPT is delivered with `agent-ide-deliver-prompt'."
 (defcustom agent-ide-status-placeholder-text-alist
   '(("interrupting" . "Interrupting...")
     ("creating-session" . "Creating session...")
+    ("forking" . "Forking session...")
     ("resuming" . "Restoring session...")
     ("disconnected" . "Disconnected — C-c C-z to resume")
     ("initializing" . "Initializing..."))

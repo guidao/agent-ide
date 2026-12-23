@@ -306,6 +306,69 @@ When ON-COMPLETE is non-nil, call it after the request finishes."
            (agent-ide-renderer-create-prompt session)))
        :on-failure (lambda (error) (agent-ide--restore-failed session error))))))
 
+(defun agent-ide-protocol-supports-fork-p (session)
+  "Return non-nil when SESSION's initialized backend advertises `session/fork'."
+  (let ((caps (agent-ide-session-capabilities session)))
+    (and (listp caps)
+         (or (map-contains-key (map-elt caps 'sessionCapabilities) 'fork)
+             (map-contains-key (map-elt caps 'session_capabilities) 'fork)))))
+
+(defun agent-ide-protocol-fork-session (session source-session-id &optional source-label)
+  "Fork SOURCE-SESSION-ID into SESSION over ACP `session/fork'.
+Optional SOURCE-LABEL is displayed in the initial status message."
+  (if (not (agent-ide-protocol-supports-fork-p session))
+      (progn
+        (agent-ide--set-status session "failed")
+        (agent-ide-renderer-update-header session)
+        (agent-ide-renderer-append-error
+         session "This backend does not advertise session/fork support"))
+    (agent-ide--set-status session "forking")
+    (agent-ide-renderer-update-header session)
+    (agent-ide-renderer-append-status session "Forking Agent session...")
+    (agent-ide-protocol-send-request
+     session
+     `((:method . "session/fork")
+       (:params . ((sessionId . ,source-session-id)
+                   (cwd . ,(directory-file-name (agent-ide-session-directory session)))
+                   (mcpServers . ,(or (agent-ide--session-metadata-get session :mcp-servers)
+                                      agent-ide-mcp-servers)))))
+     :on-success
+     (lambda (response)
+       (let ((new-id (map-elt response 'sessionId)))
+         (if (not (and (stringp new-id) (not (string-empty-p new-id))))
+             (progn
+               (agent-ide--set-status session "failed")
+               (agent-ide-renderer-update-header session)
+               (agent-ide-renderer-append-error
+                session "Invalid session/fork response: missing sessionId"))
+           (setf (agent-ide-session-acp-session-id session) new-id)
+           (when (map-contains-key response 'configOptions)
+             (agent-ide-config-update session (map-elt response 'configOptions)))
+           (when (map-contains-key response 'modes)
+             (setf (agent-ide-session-modes session) (map-elt response 'modes)))
+           (when (map-contains-key response 'models)
+             (setf (agent-ide-session-models session) (map-elt response 'models)))
+           (when (map-contains-key response 'availableCommands)
+             (agent-ide--session-metadata-put
+              session :available-commands (map-elt response 'availableCommands)))
+           (agent-ide--set-status session "idle")
+           (agent-ide-renderer-update-header session)
+           (agent-ide-renderer-append-status
+            session
+            (format "Forked from %s (%s). Conversation context is shared up to this point; ready."
+                    (or source-label "session")
+                    source-session-id))
+           (unless (agent-ide-renderer-input-active-p session)
+             (agent-ide-renderer-create-prompt session)))))
+     :on-failure
+     (lambda (error)
+       (agent-ide--set-status session "failed")
+       (agent-ide-renderer-update-header session)
+       (agent-ide-renderer-append-error
+        session
+        (or (map-elt error 'message)
+            (format "%S" error)))))))
+
 (defun agent-ide-protocol--prompt-content (prompt &optional attachments)
   "Return text and image content blocks for PROMPT and ATTACHMENTS."
   (vconcat (unless (string-empty-p prompt)

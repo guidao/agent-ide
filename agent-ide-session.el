@@ -632,7 +632,7 @@ With FORCE, reconnect even when the existing connection is idle."
   (unless (agent-ide-session-acp-session-id session)
     (user-error "This session has no saved ID; create a new session"))
   (when (member (agent-ide-session-status session)
-                '("running" "interrupting" "initializing" "resuming" "creating-session"))
+                '("running" "interrupting" "initializing" "resuming" "creating-session" "forking"))
     (user-error "Session is %s" (agent-ide-session-status session)))
   (unless (file-directory-p (agent-ide-session-directory session))
     (user-error "Session directory no longer exists: %s"
@@ -667,6 +667,55 @@ Keep the session ID, transcript and draft.  Never interrupt an active turn."
   (interactive)
   (agent-ide--resume-session
    (or (agent-ide--session-for-buffer) (user-error "No Agent IDE session")) t))
+
+(defun agent-ide--fork-session (source &optional directory)
+  "Fork SOURCE session into a new independent session buffer in DIRECTORY."
+  (unless (agent-ide--session-live-p source)
+    (user-error "No live Agent IDE session to fork"))
+  (let ((source-id (agent-ide-session-acp-session-id source)))
+    (unless (and (stringp source-id) (not (string-empty-p source-id)))
+      (user-error "This session has no ID yet; wait until ready"))
+    (when (and (agent-ide-session-initialized source)
+               (not (agent-ide-protocol-supports-fork-p source)))
+      (user-error "This backend does not support session/fork"))
+    (let* ((target-dir (file-name-as-directory
+                        (expand-file-name
+                         (or directory (agent-ide-session-directory source)))))
+           (_ (unless (file-directory-p target-dir)
+                (user-error "Directory does not exist: %s" target-dir)))
+           (config (agent-ide--session-backend-config source))
+           (source-title (or (agent-ide--session-title source)
+                             (buffer-name (agent-ide-session-buffer source))))
+           (fork-title (if (string-suffix-p " (fork)" source-title)
+                           source-title
+                         (format "%s (fork)" source-title)))
+           (forked (agent-ide--create-session target-dir nil config)))
+      (agent-ide--session-metadata-put forked :title fork-title)
+      (agent-ide--session-metadata-put forked :forked-from source-id)
+      (setf (agent-ide-session-prompt-history forked)
+            (copy-sequence (agent-ide-session-prompt-history source)))
+      (agent-ide-renderer-update-header forked)
+      (agent-ide--display-buffer (agent-ide-session-buffer forked))
+      (agent-ide-protocol-initialize
+       forked
+       (lambda ()
+         (agent-ide-protocol-fork-session forked source-id source-title)))
+      forked)))
+
+;;;###autoload
+(defun agent-ide-fork (&optional choose-directory)
+  "Fork the current (or current project's) Agent IDE session into a new tab.
+The forked session starts with a copy of the conversation context up to
+this point and runs independently.  With prefix argument CHOOSE-DIRECTORY,
+prompt for a working directory (for example, a git worktree)."
+  (interactive "P")
+  (let* ((source (or (agent-ide--find-session-for-buffer)
+                     (user-error "No Agent IDE session")))
+         (directory (when choose-directory
+                      (read-directory-name "Fork session directory: "
+                                           (agent-ide-session-directory source)
+                                           nil t))))
+    (agent-ide--fork-session source directory)))
 
 (defun agent-ide--resume-entry (entry)
   "Open or restore a backend session ENTRY with its discovery configuration."

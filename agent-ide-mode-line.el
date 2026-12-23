@@ -194,7 +194,7 @@ One of `ask', `running', `pending', `failed', or `idle'."
       'ask
     (pcase (downcase (or (agent-ide-session-status session) "idle"))
       ((or "running" "working") 'running)
-      ((or "starting" "initializing" "creating-session" "resuming" "interrupting")
+      ((or "starting" "initializing" "creating-session" "forking" "resuming" "interrupting")
        'pending)
       ((or "failed" "disconnected") 'failed)
       (_ 'idle))))

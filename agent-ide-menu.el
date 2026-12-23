@@ -22,6 +22,7 @@
 (declare-function agent-ide "agent-ide-session" (&optional new-session))
 (declare-function agent-ide-new-session "agent-ide-session" (&optional directory backend))
 (declare-function agent-ide-resume "agent-ide-session" (&optional all-projects))
+(declare-function agent-ide-fork "agent-ide-session" (&optional choose-directory))
 (declare-function agent-ide-restart "agent-ide-session" (&optional choose-backend))
 (declare-function agent-ide-reconnect "agent-ide-session" ())
 (declare-function agent-ide-switch-buffer "agent-ide-session" ())
@@ -30,6 +31,7 @@
 (declare-function agent-ide-set-model "agent-ide-session" (model-id))
 (declare-function agent-ide-yank-region "agent-ide-session" ())
 (declare-function agent-ide--find-session-for-buffer "agent-ide-session" ())
+(declare-function agent-ide-protocol-supports-fork-p "agent-ide-protocol" (session))
 (declare-function agent-ide-sidebar "agent-ide-sidebar" ())
 (declare-function agent-ide-tab-line-jump-attention "agent-ide-tab-line" ())
 (declare-function agent-ide-inline "agent-ide-inline" ())
@@ -93,6 +95,13 @@
          (member (agent-ide-session-status session)
                  '(nil "idle" "disconnected" "failed")))))
 
+(defun agent-ide-menu--can-fork-p ()
+  "Return non-nil when the target session can be forked."
+  (when-let* ((session (agent-ide-menu--session)))
+    (and (agent-ide-session-acp-session-id session)
+         (or (not (agent-ide-session-initialized session))
+             (agent-ide-protocol-supports-fork-p session)))))
+
 (defun agent-ide-menu--mode-label (session)
   "Return current mode label for SESSION, or nil."
   (when session
@@ -116,7 +125,7 @@
                    ((or "running" "working") 'success)
                    ((or "failed" "disconnected") 'error)
                    ((or "starting" "initializing" "creating-session"
-                        "resuming" "interrupting")
+                        "resuming" "forking" "interrupting")
                     'font-lock-constant-face)
                    (_ 'shadow))))
       (propertize raw 'face face)))))
@@ -280,6 +289,12 @@
   (agent-ide-menu--with-session
     (call-interactively #'agent-ide-restart)))
 
+(defun agent-ide-menu-fork ()
+  "Fork the current or project session into a new independent tab."
+  (interactive)
+  (agent-ide-menu--with-session
+    (call-interactively #'agent-ide-fork)))
+
 (defun agent-ide-menu-queue-manage ()
   "Manage queued prompts in the current or project session."
   (interactive)
@@ -344,6 +359,8 @@
    ["Session"
     ("o" "Open / reuse" agent-ide)
     ("n" "New session" agent-ide-new-session)
+    ("F" "Fork session" agent-ide-menu-fork
+     :inapt-if-not agent-ide-menu--can-fork-p)
     ("r" "Resume / history" agent-ide-resume)
     ("R" "Restart" agent-ide-menu-restart
      :inapt-if-not agent-ide-menu--has-session-p)

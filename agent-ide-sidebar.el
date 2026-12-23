@@ -52,6 +52,7 @@
     (define-key map [mouse-1] #'agent-ide-sidebar-select)
     (define-key map (kbd "k") #'agent-ide-sidebar-kill)
     (define-key map (kbd "r") #'agent-ide-sidebar-resume)
+    (define-key map (kbd "f") #'agent-ide-sidebar-fork)
     (define-key map (kbd "h") #'agent-ide-sidebar-history)
     (define-key map (kbd "g") #'agent-ide-sidebar-refresh)
     (define-key map (kbd "q") #'agent-ide-sidebar-quit)
@@ -106,7 +107,7 @@
                  ("ask" 'agent-ide-sidebar-status-other)
                  ("failed" 'agent-ide-sidebar-status-failed)
                  ((or "starting" "initializing" "creating-session" "resuming"
-                      "interrupting") 'font-lock-constant-face)
+                      "forking" "interrupting") 'font-lock-constant-face)
                  (_ 'shadow)))
          (glyph (if (memq face '(agent-ide-sidebar-status-idle shadow)) "○" "●")))
     (propertize glyph 'face face 'help-echo
@@ -479,6 +480,18 @@ opening another split."
   (interactive)
   (agent-ide--resume-session
    (or (agent-ide-sidebar--session-at-point) (user-error "No session at point"))))
+
+(defun agent-ide-sidebar-fork (&optional choose-directory)
+  "Fork the session at point into a new independent session.
+With prefix argument CHOOSE-DIRECTORY, prompt for a working directory."
+  (interactive "P")
+  (let* ((session (or (agent-ide-sidebar--session-at-point)
+                      (user-error "No session at point")))
+         (directory (when choose-directory
+                      (read-directory-name "Fork session directory: "
+                                           (agent-ide-session-directory session)
+                                           nil t))))
+    (agent-ide--fork-session session directory)))
 
 (defun agent-ide-sidebar-history (&optional all-projects)
   "Choose history for the entry at point, or ALL-PROJECTS with a prefix."

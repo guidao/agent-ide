@@ -74,6 +74,7 @@ Type your prompt and press `C-c C-m` (or `Return` with a configured binding) to 
 | `agent-ide` | — | Open a session for the current project (reuses existing; `C-u` starts a fresh session) |
 | `agent-ide-menu` | `C-,` / `C-c ?` | Open the transient command hub showing live session status and all actions |
 | `agent-ide-new-session` | `C-c +` | Start a fresh session (prompts for backend when multiple `agent-ide-backends` are configured; `C-u` also prompts for directory) |
+| `agent-ide-fork` | `C-, F` | Fork the current session into a new independent tab (`C-u` prompts for working directory, e.g. a git worktree) |
 | `agent-ide-submit` | `C-c RET` | Submit the current prompt (enqueues when busy; `C-u` steers immediately) |
 | `agent-ide-steer` | `C-c M-RET` | Interrupt the active turn and immediately send the current prompt (or first queued prompt) |
 | `agent-ide-queue-manage` | `C-c C-q` | Manage queued prompts (edit/pop, steer/send, delete, clear all) |
@@ -283,6 +284,7 @@ Projects open in a window have bold titles. The model appears underneath in mute
 | `n` / `p` | Move by entry (two physical lines per entry) |
 | `k` | Kill session (confirm when `agent-ide-sidebar-confirm-kill` is non-nil) |
 | `r` | Restore the session at point |
+| `f` | Fork the session at point into a new independent tab (`C-u` prompts for directory) |
 | `h` | Choose backend sessions for the entry's project; prefix shows all projects |
 | `g` | Manual refresh |
 | `q` | Hide sidebar (set user-dismissed; do not kill sessions) |
