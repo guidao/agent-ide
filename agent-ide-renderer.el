@@ -208,6 +208,56 @@
   "Face for pending items in a Plan card."
   :group 'agent-ide)
 
+(defface agent-ide-code-block-face
+  '((t :extend t))
+  "Subtle card surface face for fenced Markdown code blocks."
+  :group 'agent-ide)
+
+(defface agent-ide-code-header-face
+  '((t :extend t))
+  "Header bar face for fenced Markdown code blocks."
+  :group 'agent-ide)
+
+(defface agent-ide-code-lang-face
+  '((t :height 0.88))
+  "Face for language labels in Markdown code block headers."
+  :group 'agent-ide)
+
+(defface agent-ide-inline-code-face
+  '((t :inherit font-lock-keyword-face))
+  "Subtle pill face for Markdown inline code spans."
+  :group 'agent-ide)
+
+(defface agent-ide-heading-1-face
+  '((t :inherit agent-ide-header-face :height 1.20))
+  "Face for level-1 Markdown headings."
+  :group 'agent-ide)
+
+(defface agent-ide-heading-2-face
+  '((t :inherit agent-ide-header-face :height 1.12))
+  "Face for level-2 Markdown headings."
+  :group 'agent-ide)
+
+(defface agent-ide-heading-3-face
+  '((t :inherit agent-ide-header-face :height 1.04))
+  "Face for level-3 Markdown headings."
+  :group 'agent-ide)
+
+(defface agent-ide-blockquote-face
+  '((t :inherit shadow :slant italic))
+  "Face for Markdown blockquote lines."
+  :group 'agent-ide)
+
+(defface agent-ide-hrule-face
+  '((t :inherit shadow :underline t :height 0.45 :extend t))
+  "Face for Markdown horizontal rules."
+  :group 'agent-ide)
+
+(defface agent-ide-strikethrough-face
+  '((t :inherit shadow :strike-through t))
+  "Face for Markdown strikethrough spans."
+  :group 'agent-ide)
+
 (defface agent-ide-approval-header-face
   '((t :inherit font-lock-warning-face :weight bold))
   "Face used for inline approval request headers."
@@ -270,6 +320,9 @@
 
 (defvar agent-ide-running-placeholder-text "Working..."
   "Placeholder text shown while the agent is working.")
+
+(defvar agent-ide-queue-placeholder-text "Queue a follow-up (C-c RET queue · C-c M-RET steer)..."
+  "Placeholder text shown while busy when the live activity bar is enabled.")
 
 (defvar agent-ide-placeholder-ellipsis-animation-interval 0.5
   "Seconds between animated trailing ellipsis frames in busy prompt help.
@@ -405,7 +458,9 @@ When nil or zero, the icon is displayed without animation.")
          (bg (agent-ide-renderer--default-background-color))
          (fg (agent-ide-renderer--default-foreground-color))
          (card-bg (agent-ide-renderer--blend-colors bg fg (if dark-p 0.055 0.032)))
+         (code-header-bg (agent-ide-renderer--blend-colors bg fg (if dark-p 0.085 0.052)))
          (chip-bg (agent-ide-renderer--blend-colors bg fg (if dark-p 0.11 0.068)))
+         (inline-code-bg (agent-ide-renderer--blend-colors bg fg (if dark-p 0.10 0.055)))
          (warn-fg (agent-ide-renderer--face-fg-color 'warning (if dark-p "#e5c07b" "#b45309")))
          (succ-fg (agent-ide-renderer--face-fg-color 'success (if dark-p "#98c379" "#15803d")))
          (err-fg (agent-ide-renderer--face-fg-color 'error (if dark-p "#e06c75" "#b91c1c")))
@@ -467,7 +522,22 @@ When nil or zero, the icon is displayed without animation.")
     (face-spec-set 'agent-ide-plan-active-face
                    `((t :inherit nil :foreground ,fg :background unspecified :weight semi-bold)))
     (face-spec-set 'agent-ide-plan-pending-face
-                   `((t :inherit nil :foreground ,meta-fg :background unspecified)))))
+                   `((t :inherit nil :foreground ,meta-fg :background unspecified)))
+    (face-spec-set 'agent-ide-code-block-face
+                   `((t :inherit nil :background ,card-bg :extend t)))
+    (face-spec-set 'agent-ide-code-header-face
+                   `((t :inherit nil :background ,code-header-bg :extend t)))
+    (face-spec-set 'agent-ide-code-lang-face
+                   `((t :inherit nil :foreground ,meta-fg :background unspecified :height 0.88)))
+    (face-spec-set 'agent-ide-inline-code-face
+                   `((t :inherit nil :foreground ,accent-fg :background ,inline-code-bg)))
+    (face-spec-set 'agent-ide-blockquote-face
+                   `((t :inherit nil :foreground ,meta-fg :background unspecified :slant italic)))
+    (face-spec-set 'agent-ide-hrule-face
+                   `((t :inherit nil :foreground ,stripe-muted :background unspecified
+                        :underline (:color ,stripe-muted) :height 0.45 :extend t)))
+    (face-spec-set 'agent-ide-strikethrough-face
+                   `((t :inherit nil :foreground ,meta-fg :background unspecified :strike-through t)))))
 
 (agent-ide-renderer-refresh-faces)
 
@@ -1017,7 +1087,36 @@ FALLBACK text on terminals or batch Emacs."
                        (plist-get meta :duration)
                        (plist-get meta :line-count)))))))
               (setq pos (or (next-single-property-change pos 'button nil limit)
-                            limit)))))))))
+                            limit))))
+          (let ((pos (point-min))
+                (limit (point-max))
+                (header-prefix (agent-ide-renderer--code-bar 'agent-ide-code-header-face))
+                (body-prefix (agent-ide-renderer--code-bar 'agent-ide-code-block-face))
+                (bq-prefix (agent-ide-renderer--blockquote-prefix)))
+            (while (< pos limit)
+              (let ((next (or (next-single-property-change pos 'agent-ide-code-block nil limit)
+                              limit)))
+                (when (get-text-property pos 'agent-ide-code-block)
+                  (let ((p pos))
+                    (while (< p next)
+                      (let* ((seg-end (min next
+                                           (or (next-single-property-change p 'agent-ide-code-header nil next)
+                                               next)))
+                             (prefix (if (get-text-property p 'agent-ide-code-header)
+                                         header-prefix
+                                       body-prefix)))
+                        (put-text-property p seg-end 'line-prefix prefix)
+                        (put-text-property p seg-end 'wrap-prefix prefix)
+                        (setq p seg-end)))))
+                (setq pos next)))
+            (setq pos (point-min))
+            (while (< pos limit)
+              (let ((next (or (next-single-property-change pos 'agent-ide-blockquote nil limit)
+                              limit)))
+                (when (get-text-property pos 'agent-ide-blockquote)
+                  (put-text-property pos next 'line-prefix bq-prefix)
+                  (put-text-property pos next 'wrap-prefix bq-prefix))
+                (setq pos next)))))))))
 
 (defun agent-ide-renderer--apply-card-style (start end kind &optional surface-face)
   "Apply compact card styling for KIND across START..END."
@@ -1327,16 +1426,134 @@ Optional DURATION and COLLAPSED format elapsed time and fold state."
                            'face
                            'font-lock-constant-face)))))
 
+(defun agent-ide-renderer--code-block-bounds-at (&optional pos)
+  "Return (START END LANGUAGE) for the fenced code block at POS (or point)."
+  (let ((p (or pos (point))))
+    (cond
+     ((get-text-property p 'agent-ide-markdown-code-content)
+      (let* ((start (if (and (> p (point-min))
+                             (get-text-property (1- p) 'agent-ide-markdown-code-content))
+                        (or (previous-single-property-change
+                             p 'agent-ide-markdown-code-content)
+                            (point-min))
+                      p))
+             (end (or (next-single-property-change
+                       p 'agent-ide-markdown-code-content)
+                      (point-max)))
+             (lang (or (get-text-property start 'agent-ide-code-language) "")))
+        (list start end lang)))
+     ((get-text-property p 'agent-ide-code-header)
+      (let* ((lang (or (get-text-property p 'agent-ide-code-language) ""))
+             (header-end (or (next-single-property-change p 'agent-ide-code-header)
+                             (point-max))))
+        (if (and (< header-end (point-max))
+                 (get-text-property header-end 'agent-ide-markdown-code-content))
+            (let ((code-end (or (next-single-property-change
+                                 header-end 'agent-ide-markdown-code-content)
+                                (point-max))))
+              (list header-end code-end lang))
+          (list header-end header-end lang))))
+     (t nil))))
+
+(defun agent-ide-renderer--event-point (event)
+  "Return buffer position clicked in mouse EVENT, or nil."
+  (when (and event (listp event) (posnp (event-start event)))
+    (posn-point (event-start event))))
+
+;;;###autoload
+(defun agent-ide-copy-code-block (&optional pos)
+  "Copy the fenced code block at POS (or point) to the kill ring."
+  (interactive)
+  (let ((bounds (agent-ide-renderer--code-block-bounds-at pos)))
+    (unless bounds
+      (user-error "No code block at point"))
+    (pcase-let ((`(,start ,end ,lang) bounds))
+      (let ((code (string-trim-right (buffer-substring-no-properties start end) "\n")))
+        (kill-new code)
+        (message "Copied %s code block (%d chars)"
+                 (if (string-empty-p lang) "plain" lang)
+                 (length code))))))
+
+(defun agent-ide-renderer--mouse-copy-code-block (event)
+  "Copy the fenced code block clicked in EVENT."
+  (interactive "e")
+  (when-let* ((win (posn-window (event-start event)))
+              (pos (agent-ide-renderer--event-point event)))
+    (with-selected-window win
+      (agent-ide-copy-code-block pos))))
+
+;;;###autoload
+(defun agent-ide-open-code-block (&optional pos)
+  "Open the fenced code block at POS (or point) in a dedicated buffer."
+  (interactive)
+  (let ((bounds (agent-ide-renderer--code-block-bounds-at pos)))
+    (unless bounds
+      (user-error "No code block at point"))
+    (pcase-let* ((`(,start ,end ,lang) bounds)
+                 (code (buffer-substring-no-properties start end))
+                 (mode (agent-ide-renderer--language-mode lang))
+                 (buf-name (if (string-empty-p lang)
+                               "*agent-ide code*"
+                             (format "*agent-ide code (%s)*" lang)))
+                 (buf (get-buffer-create buf-name)))
+      (with-current-buffer buf
+        (let ((inhibit-read-only t))
+          (erase-buffer)
+          (insert code)
+          (goto-char (point-min)))
+        (when (and mode (fboundp mode))
+          (ignore-errors (funcall mode))))
+      (pop-to-buffer buf))))
+
+(defun agent-ide-renderer--mouse-open-code-block (event)
+  "Open the fenced code block clicked in EVENT."
+  (interactive "e")
+  (when-let* ((win (posn-window (event-start event)))
+              (pos (agent-ide-renderer--event-point event)))
+    (with-selected-window win
+      (agent-ide-open-code-block pos))))
+
+(defvar agent-ide-code-copy-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map [mouse-1] #'agent-ide-renderer--mouse-copy-code-block)
+    (define-key map (kbd "RET") #'agent-ide-copy-code-block)
+    (define-key map (kbd "<return>") #'agent-ide-copy-code-block)
+    map)
+  "Keymap for `[copy]' action in Markdown code block headers.")
+
+(defvar agent-ide-code-open-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map [mouse-1] #'agent-ide-renderer--mouse-open-code-block)
+    (define-key map (kbd "RET") #'agent-ide-open-code-block)
+    (define-key map (kbd "<return>") #'agent-ide-open-code-block)
+    map)
+  "Keymap for `[open]' action in Markdown code block headers.")
+
+(defun agent-ide-renderer--code-bar (&optional surface-face)
+  "Return seamless muted left rail `line-prefix' for code blocks."
+  (agent-ide-renderer--card-bar 'muted (or surface-face 'agent-ide-code-block-face)))
+
+(defun agent-ide-renderer--code-wrap-prefix (&optional surface-face)
+  "Return seamless muted left rail `wrap-prefix' for code blocks."
+  (agent-ide-renderer--card-bar 'muted (or surface-face 'agent-ide-code-block-face)))
+
 (defun agent-ide-renderer-fontify-code-fences (start end)
   "Render complete Markdown code fences in START..END.
-Fence delimiter lines are hidden via `display', while code bodies keep syntax
-highlighting and fixed-pitch text, matching the codex-ide transcript style."
+Opening fence lines become a compact header strip showing the language
+label and clickable `[copy]' / `[open]' actions; closing fences are
+hidden via `display', while code bodies get syntax highlighting,
+`agent-ide-code-block-face', and a subtle left rail without mutating
+source text."
   (save-excursion
     (goto-char start)
-    (while (re-search-forward "^[ \t]*```\\([[:alnum:]_+.-]*\\)[ \t]*\n" end t)
+    (while (re-search-forward "^[ \t]*\\(```\\)\\([[:alnum:]_+.-]*\\)[ \t]*\n" end t)
       (let* ((fence-start (match-beginning 0))
-             (language (match-string-no-properties 1))
+             (ticks-start (match-beginning 1))
+             (ticks-end (match-end 1))
+             (language (match-string-no-properties 2))
+             (lang-label (if (string-empty-p language) "code" language))
              (code-start (point))
+             (fence-nl (1- code-start))
              (mode (agent-ide-renderer--language-mode language)))
         (when (re-search-forward "^[ \t]*```[ \t]*$" end t)
           (let* ((closing-start (match-beginning 0))
@@ -1344,10 +1561,57 @@ highlighting and fixed-pitch text, matching the codex-ide transcript style."
                                        (1+ (match-end 0))
                                      (match-end 0))
                                    end))
-                 (code-end closing-start))
+                 (code-end closing-start)
+                 (header-prefix (agent-ide-renderer--code-bar 'agent-ide-code-header-face))
+                 (body-prefix (agent-ide-renderer--code-bar 'agent-ide-code-block-face))
+                 (lang-disp (concat (propertize lang-label
+                                                'face '(agent-ide-code-lang-face
+                                                        agent-ide-code-header-face))
+                                    (propertize "  " 'face 'agent-ide-code-header-face)))
+                 (copy-disp (propertize "[copy]"
+                                        'face '(agent-ide-code-lang-face
+                                                agent-ide-code-header-face)))
+                 (open-disp (concat (propertize " " 'face 'agent-ide-code-header-face)
+                                    (propertize "[open]"
+                                                'face '(agent-ide-code-lang-face
+                                                        agent-ide-code-header-face))))
+                 (refontified nil))
+            (when (< fence-start ticks-start)
+              (add-text-properties fence-start ticks-start
+                                   '(display "" agent-ide-markdown t)))
+            (add-text-properties
+             ticks-start (1+ ticks-start)
+             (list 'display lang-disp
+                   'face 'agent-ide-code-header-face))
+            (add-text-properties
+             (1+ ticks-start) (+ ticks-start 2)
+             (list 'display copy-disp
+                   'face 'agent-ide-code-header-face
+                   'keymap agent-ide-code-copy-map
+                   'mouse-face 'highlight
+                   'follow-link t
+                   'help-echo "Copy code block to kill ring"))
+            (add-text-properties
+             (+ ticks-start 2) ticks-end
+             (list 'display open-disp
+                   'face 'agent-ide-code-header-face
+                   'keymap agent-ide-code-open-map
+                   'mouse-face 'highlight
+                   'follow-link t
+                   'help-echo "Open code block in dedicated buffer"))
+            (when (< ticks-end fence-nl)
+              (add-text-properties ticks-end fence-nl
+                                   '(display "" face agent-ide-code-header-face)))
+            (add-text-properties fence-nl code-start
+                                 '(face agent-ide-code-header-face))
             (add-text-properties
              fence-start code-start
-             '(display "" agent-ide-markdown t))
+             (list 'agent-ide-markdown t
+                   'agent-ide-code-header t
+                   'agent-ide-code-block t
+                   'agent-ide-code-language language
+                   'line-prefix header-prefix
+                   'wrap-prefix header-prefix))
             (when (and mode (fboundp mode) (< code-start code-end))
               (let* ((code (buffer-substring-no-properties code-start code-end))
                      (signature (list mode code custom-enabled-themes
@@ -1356,6 +1620,7 @@ highlighting and fixed-pitch text, matching the codex-ide transcript style."
                      (target-buffer (current-buffer)))
                 (unless (equal signature
                                (get-text-property fence-start 'agent-ide-code-cache))
+                  (setq refontified t)
                   (with-temp-buffer
                     (insert code)
                     ;; Highlighting a snippet must not start users' mode hooks
@@ -1372,18 +1637,30 @@ highlighting and fixed-pitch text, matching the codex-ide transcript style."
                           (agent-ide-renderer--fontify-elisp-fallback code-start code-end)))))
                   (put-text-property fence-start (1+ fence-start)
                                      'agent-ide-code-cache signature))))
-            (add-text-properties code-start code-end
-                                 '(agent-ide-markdown t
-                                                       agent-ide-markdown-code-content t))
-            (add-face-text-property code-start code-end 'fixed-pitch 'append)
+            (when (< code-start code-end)
+              (when (or refontified
+                        (text-property-not-all code-start code-end 'agent-ide-code-styled t))
+                (add-face-text-property code-start code-end 'fixed-pitch 'append)
+                (add-face-text-property code-start code-end 'agent-ide-code-block-face 'append))
+              (add-text-properties
+               code-start code-end
+               (list 'agent-ide-markdown t
+                     'agent-ide-markdown-code-content t
+                     'agent-ide-code-block t
+                     'agent-ide-code-styled t
+                     'agent-ide-code-language language
+                     'line-prefix body-prefix
+                     'wrap-prefix body-prefix)))
             (add-text-properties
              closing-start closing-end
              '(display "" agent-ide-markdown t))
             (goto-char closing-end)))))))
 
 (defun agent-ide-renderer--markdown-code-content-p (start end)
-  "Return non-nil when START..END overlaps code or math source."
+  "Return non-nil when START..END overlaps code, code header, hrule, or math."
   (or (text-property-not-all start end 'agent-ide-markdown-code-content nil)
+      (text-property-not-all start end 'agent-ide-code-header nil)
+      (text-property-not-all start end 'agent-ide-hrule nil)
       (text-property-not-all start end 'agent-ide-media nil)
       (text-property-not-all start end 'agent-ide-latex nil)))
 
@@ -1413,14 +1690,17 @@ DELIMITER-GROUPS is a list of match groups to hide."
 (defun agent-ide-renderer--render-markdown-inline-code (start end)
   "Render Markdown inline code in START..END."
   (agent-ide-renderer--render-markdown-inline-pattern
-   start end "\\(`\\)\\([^`\n]+\\)\\(`\\)" 'font-lock-keyword-face '(1 3)))
+   start end "\\(`\\)\\([^`\n]+\\)\\(`\\)" 'agent-ide-inline-code-face '(1 3)))
 
 (defun agent-ide-renderer--render-markdown-emphasis (start end)
-  "Render simple Markdown emphasis in START..END."
+  "Render simple Markdown emphasis and strikethrough in START..END."
   (agent-ide-renderer--render-markdown-inline-pattern
    start end "\\(\\*\\*\\)\\([^*\n][^*\n]*?\\)\\(\\*\\*\\)" 'bold '(1 3))
   (agent-ide-renderer--render-markdown-inline-pattern
    start end "\\(__\\)\\([^_\n][^_\n]*?\\)\\(__\\)" 'bold '(1 3))
+  (agent-ide-renderer--render-markdown-inline-pattern
+   start end "\\(~~\\)\\([^~\n][^~\n]*?\\)\\(~~\\)"
+   'agent-ide-strikethrough-face '(1 3))
   (agent-ide-renderer--render-markdown-inline-pattern
    start end "\\(^\\|[^[:word:]_]\\)\\(\\*\\)\\([^*\n][^*\n]*?\\)\\(\\*\\)"
    'italic '(2 4))
@@ -1428,24 +1708,125 @@ DELIMITER-GROUPS is a list of match groups to hide."
    start end "\\(^\\|[^[:word:]_]\\)\\(_\\)\\([^_\n][^_\n]*?\\)\\(_\\)\\($\\|[^[:word:]_]\\)"
    'italic '(2 4)))
 
+(defun agent-ide-renderer--heading-face-for-level (level)
+  "Return heading face symbol for Markdown heading LEVEL (1..6)."
+  (pcase level
+    (1 'agent-ide-heading-1-face)
+    (2 'agent-ide-heading-2-face)
+    (3 'agent-ide-heading-3-face)
+    (_ 'agent-ide-header-face)))
+
 (defun agent-ide-renderer--render-markdown-headings (start end)
-  "Render Markdown headings in START..END."
+  "Render Markdown headings in START..END with level-based hierarchy."
   (save-excursion
     (goto-char start)
-    (while (re-search-forward "^\\(#\\{1,6\\}[ \t]+\\)\\(.+\\)$" end t)
+    (while (re-search-forward "^\\(\\(#\\{1,6\\}\\)[ \t]+\\)\\(.+\\)$" end t)
       (unless (agent-ide-renderer--markdown-code-content-p
                (match-beginning 0)
                (match-end 0))
-        (add-text-properties (match-beginning 1)
-                             (match-end 1)
-                             '(display "" agent-ide-markdown t))
-        (add-face-text-property (match-beginning 2)
-                                (match-end 2)
-                                'agent-ide-header-face
-                                'append)
-        (add-text-properties (match-beginning 2)
-                             (match-end 2)
-                             '(agent-ide-markdown t))))))
+        (let* ((level (- (match-end 2) (match-beginning 2)))
+               (face (agent-ide-renderer--heading-face-for-level level)))
+          (add-text-properties (match-beginning 1)
+                               (match-end 1)
+                               '(display "" agent-ide-markdown t))
+          (add-face-text-property (match-beginning 3)
+                                  (match-end 3)
+                                  face
+                                  'append)
+          (add-text-properties (match-beginning 3)
+                               (match-end 3)
+                               '(agent-ide-markdown t)))))))
+
+(defun agent-ide-renderer--blockquote-prefix ()
+  "Return `line-prefix' / `wrap-prefix' for Markdown blockquotes."
+  (if (display-graphic-p)
+      (concat (propertize " " 'display '(space :width (2))
+                          'face 'agent-ide-card-stripe-muted-face)
+              (propertize " " 'display '(space :width (8))
+                          'face 'default))
+    (concat (propertize "│" 'face 'agent-ide-card-bar-muted-face)
+            " ")))
+
+(defun agent-ide-renderer--render-markdown-blockquotes (start end)
+  "Render Markdown blockquote lines (`> ...') in START..END."
+  (save-excursion
+    (goto-char start)
+    (let ((prefix (agent-ide-renderer--blockquote-prefix)))
+      (while (re-search-forward "^\\([ \t]*> ?\\)\\(.*\\)$" end t)
+        (let ((line-start (match-beginning 0))
+              (line-end (match-end 0))
+              (content-start (match-beginning 2))
+              (content-end (match-end 2)))
+          (unless (or (agent-ide-renderer--markdown-code-content-p line-start line-end)
+                      (get-text-property line-start 'agent-ide-card))
+            (add-text-properties (match-beginning 1)
+                                 (match-end 1)
+                                 '(display "" agent-ide-markdown t))
+            (when (< content-start content-end)
+              (add-face-text-property content-start content-end
+                                      'agent-ide-blockquote-face 'append))
+            (add-text-properties line-start (min (1+ line-end) end)
+                                 (list 'line-prefix prefix
+                                       'wrap-prefix prefix
+                                       'agent-ide-blockquote t
+                                       'agent-ide-markdown t))))))))
+
+(defun agent-ide-renderer--render-markdown-hrules (start end)
+  "Render Markdown horizontal rules (`---', `***', `___') in START..END."
+  (save-excursion
+    (goto-char start)
+    (let ((rule-disp (if (display-graphic-p)
+                         '(space :align-to (- right 1))
+                       (make-string 36 ?─))))
+      (while (re-search-forward
+              "^[ \t]*\\(?:\\(?:-[ \t]*\\)\\{3,\\}\\|\\(?:\\*[ \t]*\\)\\{3,\\}\\|\\(?:_[ \t]*\\)\\{3,\\}\\)$"
+              end t)
+        (let ((line-start (match-beginning 0))
+              (line-end (match-end 0)))
+          (unless (or (agent-ide-renderer--markdown-code-content-p line-start line-end)
+                      (get-text-property line-start 'agent-ide-card))
+            (add-text-properties line-start line-end
+                                 (list 'display rule-disp
+                                       'face 'agent-ide-hrule-face
+                                       'agent-ide-hrule t
+                                       'agent-ide-markdown t))))))))
+
+(defun agent-ide-renderer--render-markdown-task-lists (start end)
+  "Render Markdown task list checkboxes (`- [x]' / `- [ ]') in START..END."
+  (save-excursion
+    (goto-char start)
+    (while (re-search-forward "^\\([ \t]*\\)\\([-*+] \\)\\(\\[\\([ xX]\\)\\]\\) " end t)
+      (let* ((line-start (match-beginning 0))
+             (line-end (line-end-position))
+             (checked-p (not (string= (match-string-no-properties 4) " ")))
+             (icon-face (if checked-p
+                            'agent-ide-card-bar-done-face
+                          'agent-ide-card-bar-muted-face))
+             (svg-kind (if checked-p 'done 'muted))
+             (fallback (if checked-p "✓" "○")))
+        (unless (or (agent-ide-renderer--markdown-code-content-p line-start line-end)
+                    (get-text-property line-start 'agent-ide-card))
+          (add-text-properties (match-beginning 2)
+                               (match-end 2)
+                               '(display "" agent-ide-markdown t))
+          (if (and (display-graphic-p) (image-type-available-p 'svg))
+              (let ((color (agent-ide-renderer--color-hex
+                            (face-foreground icon-face nil t) "#888888")))
+                (add-text-properties
+                 (match-beginning 3) (match-end 3)
+                 (list 'display (agent-ide-renderer--status-svg svg-kind color)
+                       'face icon-face
+                       'agent-ide-markdown t)))
+            (add-text-properties
+             (match-beginning 3) (match-end 3)
+             (list 'display fallback
+                   'face icon-face
+                   'agent-ide-markdown t)))
+          (when (and checked-p (< (match-end 0) line-end))
+            (add-face-text-property (match-end 0) line-end
+                                    'agent-ide-plan-done-face 'append)
+            (add-text-properties (match-end 0) line-end
+                                 '(agent-ide-markdown t))))))))
 
 (defun agent-ide-renderer--file-location (path)
   "Return (FILE LINE COLUMN) for PATH, with optional :LINE[:COLUMN].
@@ -1556,6 +1937,9 @@ Tables use cached character-width layouts without changing source text."
           (formulas (agent-ide-latex-prepare start end)))
       (agent-ide-renderer-fontify-code-fences start (marker-position end-marker))
       (agent-ide-renderer--render-markdown-headings start (marker-position end-marker))
+      (agent-ide-renderer--render-markdown-hrules start (marker-position end-marker))
+      (agent-ide-renderer--render-markdown-blockquotes start (marker-position end-marker))
+      (agent-ide-renderer--render-markdown-task-lists start (marker-position end-marker))
       (agent-ide-renderer--render-command-lines start (marker-position end-marker))
       (agent-ide-renderer--render-markdown-links start (marker-position end-marker))
       (agent-ide-renderer--render-bare-urls start (marker-position end-marker))
@@ -2245,7 +2629,9 @@ Use a compact text fallback in terminals and builds without PNG support."
   (let ((status (downcase (or (agent-ide-session-status session) ""))))
     (or (alist-get status agent-ide-status-placeholder-text-alist nil nil #'string=)
         (if (member status '("running" "working"))
-            agent-ide-running-placeholder-text
+            (if agent-ide-activity-bar-enable
+                agent-ide-queue-placeholder-text
+              agent-ide-running-placeholder-text)
           agent-ide-prompt-placeholder-text))))
 
 (defconst agent-ide-renderer--placeholder-ellipsis-frames
@@ -2307,6 +2693,7 @@ Use a compact text fallback in terminals and builds without PNG support."
   (let ((buffer (agent-ide-session-buffer session)))
     (and (buffer-live-p buffer)
          (get-buffer-window-list buffer nil t)
+         (not agent-ide-activity-bar-enable)
          (agent-ide-renderer--placeholder-animation-enabled-p)
          (agent-ide-renderer--placeholder-visible-p session)
          (agent-ide-renderer--placeholder-busy-p session)

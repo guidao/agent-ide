@@ -26,6 +26,7 @@
 (declare-function agent-ide-restart "agent-ide-session" (&optional choose-backend))
 (declare-function agent-ide-reconnect "agent-ide-session" ())
 (declare-function agent-ide-switch-buffer "agent-ide-session" ())
+(declare-function agent-ide-switch-project "agent-ide-project" (directory &optional new-session))
 (declare-function agent-ide-submit "agent-ide-session" (&optional steer))
 (declare-function agent-ide-interrupt "agent-ide-session" ())
 (declare-function agent-ide-set-model "agent-ide-session" (model-id))
@@ -358,6 +359,7 @@
   [:description agent-ide-menu--header
    ["Session"
     ("o" "Open / reuse" agent-ide)
+    ("O" "Switch project" agent-ide-switch-project)
     ("n" "New session" agent-ide-new-session)
     ("F" "Fork session" agent-ide-menu-fork
      :inapt-if-not agent-ide-menu--can-fork-p)

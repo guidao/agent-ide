@@ -263,7 +263,7 @@
       (search-forward "foo")
       (should (get-text-property (1- (point)) 'agent-ide-markdown))
       (should (eq (get-text-property (1- (point)) 'face)
-                  'font-lock-keyword-face))
+                  'agent-ide-inline-code-face))
       (search-forward "bold")
       (should (memq 'bold (ensure-list (get-text-property (1- (point))
                                                           'face))))

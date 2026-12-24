@@ -23,6 +23,7 @@
 (declare-function agent-ide-yank-region "agent-ide-session" ())
 (declare-function agent-ide-sidebar "agent-ide-sidebar" ())
 (declare-function agent-ide-switch-buffer "agent-ide-session" ())
+(declare-function agent-ide-switch-project "agent-ide-project" (directory &optional new-session))
 (declare-function agent-ide-new-session "agent-ide-session" (&optional directory backend))
 (declare-function agent-ide-tab-line-setup-buffer "agent-ide-tab-line" ())
 (declare-function agent-ide-tab-line-next "agent-ide-tab-line" (&optional count))
@@ -162,6 +163,7 @@ With prefix argument ALWAYS, select the always-allow option."
 
 ;; Update the existing map as well when this file is hot-reloaded.
 (define-key agent-ide-session-mode-map (kbd "C-c C-j") #'agent-ide-switch-buffer)
+(define-key agent-ide-session-mode-map (kbd "C-c C-w") #'agent-ide-switch-project)
 (define-key agent-ide-session-mode-map (kbd "C-c C-t") #'agent-ide-set-config)
 (define-key agent-ide-session-mode-map (kbd "C-c C-e") #'agent-ide-answer-question)
 (define-key agent-ide-session-mode-map (kbd "C-c C-f") #'agent-ide-attach-image)

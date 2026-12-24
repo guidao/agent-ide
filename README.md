@@ -42,7 +42,7 @@ For deferred loading with `use-package`, register the resume commands too:
 ```elisp
 (use-package agent-ide
   :load-path "~/.emacs.d/agent-ide"
-  :commands (agent-ide agent-ide-inline
+  :commands (agent-ide agent-ide-switch-project agent-ide-inline
              agent-ide-resume agent-ide-resume-history))
 ```
 
@@ -72,6 +72,9 @@ Type your prompt and press `C-c C-m` (or `Return` with a configured binding) to 
 | Command | Keybinding | Description |
 |---|---|---|
 | `agent-ide` | — | Open a session for the current project (reuses existing; `C-u` starts a fresh session) |
+| `agent-ide-switch-project` | `C-c C-w` / `C-, O` | Pick a previously opened project directory and open/reuse an Agent IDE session there (`C-u` starts a fresh session) |
+| `agent-ide-forget-project` | — | Remove a directory from the recorded project list |
+| `agent-ide-prune-projects` | — | Remove recorded project directories that no longer exist on disk |
 | `agent-ide-menu` | `C-,` / `C-c ?` | Open the transient command hub showing live session status and all actions |
 | `agent-ide-new-session` | `C-c +` | Start a fresh session (prompts for backend when multiple `agent-ide-backends` are configured; `C-u` also prompts for directory) |
 | `agent-ide-fork` | `C-, F` | Fork the current session into a new independent tab (`C-u` prompts for working directory, e.g. a git worktree) |
@@ -302,6 +305,8 @@ All options are under the `agent-ide` customize group (`M-x customize-group RET 
 | `agent-ide-buffer-name-prefix` | `"agent"` | Session buffer name prefix (e.g. `*agent:myproject*`) |
 | `agent-ide-new-session-split` | `nil` | Where to open new sessions: `nil` (current window), `vertical` (right side), or `horizontal` (bottom) |
 | `agent-ide-select-window-on-open` | `t` | Focus the session window when it opens |
+| `agent-ide-projects-file` | `~/.emacs.d/agent-ide-projects.eld` | File used to persist previously opened project directories (`nil` disables persistence) |
+| `agent-ide-projects-max-entries` | `50` | Maximum number of remembered project directories (`nil` for unlimited) |
 | `agent-ide-yank-region-max-lines` | `nil` | Maximum lines included by `agent-ide-yank-region` (`nil` keeps the entire selection) |
 | `agent-ide-queue-auto-send` | `t` | Automatically send the next queued prompt when the current turn finishes |
 | `agent-ide-queue-preview-max-width` | `72` | Maximum column width for queued prompt preview lines |
@@ -523,6 +528,7 @@ Emacs and `AGENT_IDE_TEST_GIF` pointing to a local animation; batch tests skip i
 ```
 agent-ide.el              Entry point, defcustom, require all
 ├── agent-ide-core.el     Session struct, helpers, buffer management
+├── agent-ide-project.el  Recent project tracking, persistence, and project switcher
 ├── agent-ide-history.el  ACP session discovery and completion candidates
 ├── agent-ide-config.el   Backend configuration selectors
 ├── agent-ide-elicitation.el  Structured question forms and cancellation

@@ -20,6 +20,7 @@
 
 (defconst agent-ide-hotload--files
   '("agent-ide-core.el"
+    "agent-ide-project.el"
     "agent-ide-config.el"
     "agent-ide-history.el"
     "agent-ide-latex.el"

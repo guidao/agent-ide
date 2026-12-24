@@ -11,6 +11,7 @@
 (require 'map)
 (require 'subr-x)
 (require 'agent-ide-core)
+(require 'agent-ide-project)
 (require 'agent-ide-history)
 (require 'agent-ide-protocol)
 (require 'agent-ide-renderer)
@@ -393,6 +394,7 @@ default backend (or `agent-ide-command' when `agent-ide-backends' is nil)."
             (agent-ide--make-client session))
       (agent-ide--subscribe-client session))
     (push session agent-ide--sessions)
+    (agent-ide-project-record working-dir)
     (agent-ide--touch-session session)
     (agent-ide-renderer--ensure-header-icon-animation)
     (when (fboundp 'agent-ide-sidebar-on-session-created)
@@ -435,21 +437,31 @@ for BACKEND interactively unless BACKEND is provided."
                       (file-truename (agent-ide-session-directory session)))))
      agent-ide--sessions)))
 
+(defun agent-ide--open-directory (directory &optional new-session interactive-p)
+  "Open or reuse an Agent IDE session for DIRECTORY.
+With NEW-SESSION non-nil, start a fresh session instead of reusing an
+existing one.  When INTERACTIVE-P is non-nil, prompt for a backend when
+multiple `agent-ide-backends' are configured."
+  (let* ((dir (file-name-as-directory (expand-file-name directory)))
+         (session (unless new-session
+                    (car (agent-ide--sessions-in-directory dir)))))
+    (agent-ide-project-record dir)
+    (if session
+        (agent-ide--display-buffer (agent-ide-session-buffer session))
+      (agent-ide--start-session
+       dir
+       (when interactive-p
+         (agent-ide--read-backend "Agent backend"))))))
+
 ;;;###autoload
 (defun agent-ide (&optional new-session)
   "Open an Agent IDE session for the current project.
 With prefix argument NEW-SESSION, start a fresh session instead of
 reusing an existing one for the current project."
   (interactive "P")
-  (let* ((directory (agent-ide--working-directory))
-         (session (unless new-session
-                    (car (agent-ide--sessions-in-directory directory)))))
-    (if session
-        (agent-ide--display-buffer (agent-ide-session-buffer session))
-      (agent-ide--start-session
-       directory
-       (when (called-interactively-p 'any)
-         (agent-ide--read-backend "Agent backend"))))))
+  (agent-ide--open-directory (agent-ide--working-directory)
+                             new-session
+                             (called-interactively-p 'any)))
 
 ;;;###autoload
 (defun agent-ide-switch-buffer ()

@@ -130,6 +130,12 @@ PROMPT is delivered with `agent-ide-deliver-prompt'."
   :type 'string
   :group 'agent-ide)
 
+(defcustom agent-ide-queue-placeholder-text
+  "Queue a follow-up (C-c RET queue · C-c M-RET steer)..."
+  "Placeholder text shown while busy when the activity bar is enabled."
+  :type 'string
+  :group 'agent-ide)
+
 (defcustom agent-ide-status-placeholder-text-alist
   '(("interrupting" . "Interrupting...")
     ("creating-session" . "Creating session...")
@@ -212,6 +218,7 @@ to the current value, are silently skipped."
   :group 'agent-ide)
 
 (require 'agent-ide-core)
+(require 'agent-ide-project)
 (require 'agent-ide-renderer)
 (require 'agent-ide-queue)
 (require 'agent-ide-session-mode)
