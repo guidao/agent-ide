@@ -18,13 +18,32 @@
     session))
 
 (ert-deftest agent-ide-menu-is-bound-and-defined ()
-  "Transient prefix `agent-ide-menu' is defined and bound to C-, and C-c ?."
+  "Transient prefix `agent-ide-menu' is defined and bound globally and in session buffers."
   (should (commandp 'agent-ide-menu))
   (should (get 'agent-ide-menu 'transient--prefix))
+  (should (eq (lookup-key global-map (kbd "C-,"))
+              #'agent-ide-menu))
   (should (eq (lookup-key agent-ide-session-mode-map (kbd "C-,"))
               #'agent-ide-menu))
   (should (eq (lookup-key agent-ide-session-mode-map (kbd "C-c ?"))
               #'agent-ide-menu)))
+
+(ert-deftest agent-ide-menu-global-key-can-be-changed-or-disabled ()
+  "Changing or disabling `agent-ide-menu-global-key' updates `global-map' cleanly."
+  (let ((orig-key agent-ide-menu-global-key)
+        (orig-bound agent-ide-menu--bound-global-key)
+        (orig-global (lookup-key global-map (kbd "C-,"))))
+    (unwind-protect
+        (progn
+          (agent-ide-menu--apply-global-key "C-c C-.")
+          (should-not (eq (lookup-key global-map (kbd "C-,")) #'agent-ide-menu))
+          (should (eq (lookup-key global-map (kbd "C-c C-.")) #'agent-ide-menu))
+          (agent-ide-menu--apply-global-key nil)
+          (should-not (eq (lookup-key global-map (kbd "C-c C-.")) #'agent-ide-menu)))
+      (agent-ide-menu--apply-global-key nil)
+      (define-key global-map (kbd "C-,") orig-global)
+      (setq agent-ide-menu-global-key orig-key
+            agent-ide-menu--bound-global-key orig-bound))))
 
 (ert-deftest agent-ide-menu-header-reflects-live-session-state ()
   "Dynamic menu header shows backend, model, mode, status, context, and queue."

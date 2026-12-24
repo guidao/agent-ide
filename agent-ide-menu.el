@@ -5,7 +5,8 @@
 ;; Native Emacs `transient' command hub for Agent IDE sessions.
 ;; Displays live session status (backend, model, mode, context %, queue,
 ;; pending approvals/questions) and organizes all common actions in one
-;; discoverable popup (`C-c ?' in session buffers, or `M-x agent-ide-menu').
+;; discoverable popup (`C-,` globally, or `C-c ?' in session buffers, or
+;; `M-x agent-ide-menu').
 
 ;;; Code:
 
@@ -49,6 +50,33 @@
 (defvar agent-ide-mode-line-enable)
 (defvar agent-ide-show-header-line)
 (defvar agent-ide-activity-bar-enable)
+
+(defvar agent-ide-menu--bound-global-key nil
+  "Global key sequence currently bound to `agent-ide-menu'.")
+
+(defun agent-ide-menu--apply-global-key (key)
+  "Bind KEY in `global-map' to `agent-ide-menu', removing any prior binding."
+  (when (and (stringp agent-ide-menu--bound-global-key)
+             (eq (lookup-key global-map (kbd agent-ide-menu--bound-global-key))
+                 #'agent-ide-menu))
+    (define-key global-map (kbd agent-ide-menu--bound-global-key) nil))
+  (setq agent-ide-menu--bound-global-key nil)
+  (when (and (stringp key) (not (string-empty-p key)))
+    (define-key global-map (kbd key) #'agent-ide-menu)
+    (setq agent-ide-menu--bound-global-key key)))
+
+;;;###autoload
+(defcustom agent-ide-menu-global-key "C-,"
+  "Global keybinding for `agent-ide-menu' in `kbd' syntax.
+Set to nil to disable the global binding (the menu remains bound to
+`C-,' and `C-c ?' inside Agent IDE session buffers)."
+  :type '(choice (string :tag "Key sequence (kbd syntax)")
+                 (const :tag "Disabled" nil))
+  :set (lambda (sym val)
+         (set-default sym val)
+         (when (fboundp 'agent-ide-menu--apply-global-key)
+           (agent-ide-menu--apply-global-key val)))
+  :group 'agent-ide)
 
 ;;; Session inspection helpers
 
@@ -429,6 +457,8 @@
     :inapt-if-not agent-ide-menu--has-session-p)
    ("g" "Reload agent-ide" agent-ide-reload-all
     :if (lambda () (fboundp 'agent-ide-reload-all)))])
+
+(agent-ide-menu--apply-global-key agent-ide-menu-global-key)
 
 (provide 'agent-ide-menu)
 
