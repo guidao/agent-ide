@@ -1283,6 +1283,9 @@ Optional DURATION and COLLAPSED format elapsed time and fold state."
                   (delete-char -1))
                 (when in-card
                   (agent-ide-renderer--apply-card-style
+                   start content-start (or card-kind 'neutral)
+                   'agent-ide-card-face)
+                  (agent-ide-renderer--apply-card-style
                    content-start (point) (or card-kind 'neutral)
                    'agent-ide-card-output-face)))
               (agent-ide-renderer--freeze-region start (point))
@@ -2088,7 +2091,8 @@ Optional LABEL sets its collapsed display text (default \"[expand]\")."
 
 (defun agent-ide-renderer--insert-codex-tool-body
     (body expanded-output &optional auto-expand)
-  "Insert Codex-like BODY and attach expand button for EXPANDED-OUTPUT."
+  "Insert Codex-like BODY and attach expand button for EXPANDED-OUTPUT.
+Return the button to auto-expand when AUTO-EXPAND is non-nil."
   (let ((body-start (point))
         auto-expand-button)
     (if (and expanded-output
@@ -2117,8 +2121,7 @@ Optional LABEL sets its collapsed display text (default \"[expand]\")."
       (insert body))
     (agent-ide-renderer-render-markdown-region body-start (point))
     (agent-ide-renderer--style-card-body body-start (point))
-    (when auto-expand-button
-      (agent-ide-renderer-toggle-expand-at-point auto-expand-button))))
+    auto-expand-button))
 
 (defun agent-ide-renderer--output-chip-label (output)
   "Return compact line-count chip label for inline heading expand button."
@@ -2137,6 +2140,7 @@ and elapsed time."
         (kind (agent-ide-renderer--status-kind status))
         (has-body (and (stringp body) (not (string-empty-p (string-trim body)))))
         button
+        auto-expand-button
         body-start
         body-end
         overlay)
@@ -2169,13 +2173,25 @@ and elapsed time."
     (insert "\n")
     (setq body-start (point))
     (when has-body
-      (agent-ide-renderer--insert-codex-tool-body
-       (string-trim-right body)
-       expanded-output
-       auto-expand)
+      (setq auto-expand-button
+            (agent-ide-renderer--insert-codex-tool-body
+             (string-trim-right body)
+             expanded-output
+             auto-expand))
       (insert "\n"))
     (setq body-end (point))
     (agent-ide-renderer--apply-card-style heading-start body-end kind)
+    (when auto-expand-button
+      (agent-ide-renderer-toggle-expand-at-point auto-expand-button)
+      (when-let* ((exp-end (button-get auto-expand-button 'agent-ide-expanded-end))
+                  ((markerp exp-end))
+                  ((marker-buffer exp-end)))
+        (let ((after-exp (if (and (< (marker-position exp-end) (point-max))
+                                  (eq (char-after (marker-position exp-end)) ?\n))
+                             (1+ (marker-position exp-end))
+                           (marker-position exp-end))))
+          (setq body-end (max body-end after-exp))
+          (goto-char body-end))))
     (setq overlay (make-overlay body-start body-end nil nil nil))
     (overlay-put overlay 'invisible collapsed)
     (put-text-property heading-start body-start
