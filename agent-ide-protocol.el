@@ -283,12 +283,14 @@ When ON-COMPLETE is non-nil, call it after the request finishes."
 					agent-ide-mcp-servers)))))
        :on-success
        (lambda (response)
-         (when (agent-ide--session-metadata-get session :loading-history)
-           (agent-ide-transcript-replay
-            session (nreverse (agent-ide--session-metadata-get session :replay-notifications))))
-         (agent-ide--session-metadata-put session :loading-history nil)
-         (agent-ide--session-metadata-put session :replay-notifications nil)
-         (agent-ide--session-metadata-put session :restoring nil)
+         (let ((loading (agent-ide--session-metadata-get session :loading-history))
+               (replay (nreverse (agent-ide--session-metadata-get session :replay-notifications))))
+           (agent-ide--session-metadata-put session :loading-history nil)
+           (agent-ide--session-metadata-put session :replay-notifications nil)
+           (unwind-protect
+               (when loading
+                 (agent-ide-transcript-replay session replay))
+             (agent-ide--session-metadata-put session :restoring nil)))
          (when (map-contains-key response 'configOptions)
            (agent-ide-config-update session (map-elt response 'configOptions)))
          (dolist (key '(modes models))

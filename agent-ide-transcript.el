@@ -200,19 +200,24 @@ Called with (SESSION TEXT) after the chunk is rendered in the transcript.")
   "Return a compact change stat for DIFF."
   (let* ((stats (agent-ide-transcript--diff-text-stats
                  (agent-ide-transcript--diff-text diff)))
-         (old-lines (or (plist-get stats :removed)
-                        (agent-ide-transcript--count-lines
-                         (map-elt diff 'oldText))))
-         (new-lines (or (plist-get stats :added)
-                        (agent-ide-transcript--count-lines
-                         (map-elt diff 'newText))))
-         (lines (or (plist-get stats :line-count)
-                    (max old-lines new-lines))))
-    (format "+%d/-%d, %d %s"
-            new-lines
-            old-lines
-            lines
-            (if (= lines 1) "line" "lines"))))
+         (old-text (map-elt diff 'oldText))
+         (new-text (map-elt diff 'newText)))
+    (if (and (null stats)
+             (stringp old-text)
+             (stringp new-text)
+             (string= old-text new-text))
+        "no changes"
+      (let* ((old-lines (or (plist-get stats :removed)
+                            (agent-ide-transcript--count-lines old-text)))
+             (new-lines (or (plist-get stats :added)
+                            (agent-ide-transcript--count-lines new-text)))
+             (lines (or (plist-get stats :line-count)
+                        (max old-lines new-lines))))
+        (format "+%d/-%d, %d %s"
+                new-lines
+                old-lines
+                lines
+                (if (= lines 1) "line" "lines"))))))
 
 (defun agent-ide-transcript--file-name (path)
   "Return a compact display name for PATH."
@@ -413,11 +418,12 @@ Called with (SESSION TEXT) after the chunk is rendered in the transcript.")
    (map-elt diff 'newText)))
 
 (defun agent-ide-transcript--unified-diffs (diffs)
-  "Return unified diff text for DIFFS."
-  (string-join
-   (delq nil
-         (mapcar #'agent-ide-transcript--diff-text diffs))
-   "\n\n"))
+  "Return unified diff text for DIFFS, or nil when all diffs are empty."
+  (agent-ide-transcript--nonblank-string
+   (string-join
+    (delq nil
+          (mapcar #'agent-ide-transcript--diff-text diffs))
+    "\n\n")))
 
 (defvar agent-ide-transcript--diff-cache nil
   "Dynamically scoped cache shared by one tool display calculation.")
@@ -503,13 +509,17 @@ When CONTROLS is non-nil, append inline diff action buttons."
             (agent-ide-transcript--diff-stat diff)
             (if controls " [expand] [open diff]" ""))))
 
-(defun agent-ide-transcript--format-diff-lines (diffs)
-  "Return Codex-like summary lines for DIFFS."
+(defun agent-ide-transcript--format-diff-lines (diffs &optional has-output)
+  "Return Codex-like summary lines for DIFFS.
+When HAS-OUTPUT is non-nil (default t), append expand/open controls on
+the last diff line."
   (let ((index 0)
-        (count (length diffs)))
+        (count (length diffs))
+        (show-controls (if (eq has-output :none) nil t)))
     (mapconcat (lambda (diff)
                  (setq index (1+ index))
-                 (agent-ide-transcript--format-diff-line diff (= index count)))
+                 (agent-ide-transcript--format-diff-line
+                  diff (and show-controls (= index count))))
                diffs
                "\n")))
 
@@ -593,11 +603,13 @@ this tool, used to avoid repeating the title in the body."
          (summary (agent-ide-transcript--tool-summary-text tool-call heading)))
     (cond
      (diffs
-      (list :title (format "Prepared %d file %s"
-                           (length diffs)
-                           (if (= (length diffs) 1) "change" "changes"))
-            :body (agent-ide-transcript--format-diff-lines diffs)
-            :expanded-output (agent-ide-transcript--unified-diffs diffs)))
+      (let ((unified (agent-ide-transcript--unified-diffs diffs)))
+        (list :title (format "Prepared %d file %s"
+                             (length diffs)
+                             (if (= (length diffs) 1) "change" "changes"))
+              :body (agent-ide-transcript--format-diff-lines
+                     diffs (if unified t :none))
+              :expanded-output unified)))
      (command
       (let ((output (agent-ide-transcript--command-output-text tool-call)))
         (list :title (or (and (not update-only) tool-name) "Ran command")
@@ -799,7 +811,11 @@ Called only after a successful load.  Historical messages never run live hooks."
       (agent-ide--session-metadata-put session :replay-last-id nil)
       (unwind-protect
           (dolist (notification notifications)
-            (agent-ide-transcript--render-notification session notification))
+            (condition-case err
+                (agent-ide-transcript--render-notification session notification)
+              (error
+               (message "Agent IDE: skipped malformed history entry: %s"
+                        (error-message-string err)))))
         (agent-ide--session-metadata-put session :replaying nil)
         (agent-ide-renderer-finish-stream session)
         (agent-ide-renderer-reset-stream session)

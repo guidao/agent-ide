@@ -229,17 +229,17 @@
   :group 'agent-ide)
 
 (defface agent-ide-heading-1-face
-  '((t :inherit agent-ide-header-face :height 1.20))
+  '((t :inherit agent-ide-header-face))
   "Face for level-1 Markdown headings."
   :group 'agent-ide)
 
 (defface agent-ide-heading-2-face
-  '((t :inherit agent-ide-header-face :height 1.12))
+  '((t :inherit agent-ide-header-face))
   "Face for level-2 Markdown headings."
   :group 'agent-ide)
 
 (defface agent-ide-heading-3-face
-  '((t :inherit agent-ide-header-face :height 1.04))
+  '((t :inherit agent-ide-header-face))
   "Face for level-3 Markdown headings."
   :group 'agent-ide)
 
@@ -2094,8 +2094,10 @@ Optional LABEL sets its collapsed display text (default \"[expand]\")."
   "Insert Codex-like BODY and attach expand button for EXPANDED-OUTPUT.
 Return the button to auto-expand when AUTO-EXPAND is non-nil."
   (let ((body-start (point))
+        (has-output (and (stringp expanded-output)
+                         (not (string-empty-p (string-trim expanded-output)))))
         auto-expand-button)
-    (if (and expanded-output
+    (if (and has-output
              (stringp body)
              (string-match "\\[\\(?:expand\\|open diff\\)\\]" body))
         (let ((cursor 0))
@@ -3467,7 +3469,9 @@ button contents and COLLAPSED hides the compact body."
                      :face 'agent-ide-card-title-face :key key)
                   (agent-ide-renderer--insert-codex-tool-block
                    title body key collapsed expanded-output
-                   (and expanded-output (string-match-p "\\[open diff\\]" body))
+                   (and (stringp expanded-output)
+                        (not (string-empty-p (string-trim expanded-output)))
+                        (string-match-p "\\[open diff\\]" body))
                    status duration))
                 (set-marker (plist-get record :start) start)
                 (set-marker (plist-get record :end) (point))

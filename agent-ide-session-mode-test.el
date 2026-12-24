@@ -686,6 +686,32 @@
       (should (search-forward "└ diff: a.txt" nil t))
       (should-not (search-forward "└ Tool call" nil t)))))
 
+(ert-deftest agent-ide-transcript-noop-diff-does-not-error-on-auto-expand ()
+  "Identical oldText/newText diffs render cleanly without throwing on auto-expand."
+  (with-temp-buffer
+    (agent-ide-session-mode)
+    (let ((session (agent-ide-session-mode-test--session)))
+      (setq-local agent-ide--session session)
+      (agent-ide-renderer-initialize-buffer session)
+      (agent-ide-transcript-replay
+       session
+       '(((method . "session/update")
+          (params . ((update . ((sessionUpdate . "tool_call")
+                                (toolCallId . "noop-diff")
+                                (status . "completed")
+                                (content . [((type . "diff")
+                                             (path . "/tmp/same.go")
+                                             (oldText . "package main\n")
+                                             (newText . "package main\n"))]))))))
+         ((method . "session/update")
+          (params . ((update . ((sessionUpdate . "agent_message_chunk")
+                                (content . ((type . "text")
+                                            (text . "Replay finished cleanly."))))))))))
+      (goto-char (point-min))
+      (should (search-forward "diff: same.go (no changes)" nil t))
+      (should-not (string-match-p "\\[expand\\]" (buffer-string)))
+      (should (string-match-p "Replay finished cleanly\\." (buffer-string))))))
+
 (ert-deftest agent-ide-transcript-detail-update-keeps-existing-summary ()
   "Detail-only tool updates add expansion without replacing the existing summary."
   (with-temp-buffer
