@@ -1519,6 +1519,7 @@ Optional DURATION and COLLAPSED format elapsed time and fold state."
 (defvar agent-ide-code-copy-map
   (let ((map (make-sparse-keymap)))
     (define-key map [mouse-1] #'agent-ide-renderer--mouse-copy-code-block)
+    (define-key map [mouse-2] #'agent-ide-renderer--mouse-copy-code-block)
     (define-key map (kbd "RET") #'agent-ide-copy-code-block)
     (define-key map (kbd "<return>") #'agent-ide-copy-code-block)
     map)
@@ -1527,10 +1528,15 @@ Optional DURATION and COLLAPSED format elapsed time and fold state."
 (defvar agent-ide-code-open-map
   (let ((map (make-sparse-keymap)))
     (define-key map [mouse-1] #'agent-ide-renderer--mouse-open-code-block)
+    (define-key map [mouse-2] #'agent-ide-renderer--mouse-open-code-block)
     (define-key map (kbd "RET") #'agent-ide-open-code-block)
     (define-key map (kbd "<return>") #'agent-ide-open-code-block)
     map)
   "Keymap for `[open]' action in Markdown code block headers.")
+
+;; Ensure hot-reloads update existing keymaps shared by already-rendered blocks.
+(define-key agent-ide-code-copy-map [mouse-2] #'agent-ide-renderer--mouse-copy-code-block)
+(define-key agent-ide-code-open-map [mouse-2] #'agent-ide-renderer--mouse-open-code-block)
 
 (defun agent-ide-renderer--code-bar (&optional surface-face)
   "Return seamless muted left rail `line-prefix' for code blocks."

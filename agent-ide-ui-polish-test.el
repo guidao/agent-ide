@@ -46,6 +46,11 @@
         (should (string-match-p "\\[open\\]" (get-text-property (+ ticks 2) 'display)))
         (should (eq (get-text-property (+ ticks 2) 'keymap)
                     agent-ide-code-open-map))
+        ;; `follow-link t' translates mouse-1 clicks into mouse-2 in Emacs.
+        (should (eq (lookup-key agent-ide-code-copy-map [mouse-2])
+                    #'agent-ide-renderer--mouse-copy-code-block))
+        (should (eq (lookup-key agent-ide-code-open-map [mouse-2])
+                    #'agent-ide-renderer--mouse-open-code-block))
         (should (get-text-property ticks 'line-prefix))
         ;; Copy from header line.
         (let ((kill-ring nil))
