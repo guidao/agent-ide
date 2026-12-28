@@ -547,16 +547,153 @@ Prefer `name' or `toolName', or a snake_case `kind' identifier such as
                   ((string-match-p "_" kind)))
         kind)))
 
+(defconst agent-ide-transcript--direct-input-keys
+  '(CommandLine command query queries pattern path Path file url)
+  "Single-value `rawInput' keys displayed directly without a key prefix.")
+
+(defconst agent-ide-transcript--priority-input-keys
+  '("query" "expr" "promql" "logsql" "sql" "commandline" "command"
+    "path" "file" "uri" "url" "pattern" "queries" "title" "name"
+    "id" "service" "metric" "message" "prompt")
+  "Lowercased parameter names prioritized in compact `rawInput' summaries.")
+
+(defconst agent-ide-transcript--wrapper-input-keys
+  '(Arguments arguments input params)
+  "Nested container keys unwrapped when summarizing structured `rawInput'.")
+
+(defun agent-ide-transcript--parse-json-object (value)
+  "Return VALUE as an alist JSON object when possible, or nil."
+  (cond
+   ((and (agent-ide-transcript--alist-object-p value) value)
+    value)
+   ((and (stringp value)
+         (string-prefix-p "{" (string-trim-left value)))
+    (let ((parsed (ignore-errors
+                    (json-parse-string value
+                                       :object-type 'alist
+                                       :array-type 'array
+                                       :null-object nil
+                                       :false-object :false))))
+      (when (and (agent-ide-transcript--alist-object-p parsed) parsed)
+        parsed)))
+   (t nil)))
+
+(defun agent-ide-transcript--raw-input-args (raw)
+  "Extract structured argument alist from RAW input, unwrapping containers.
+Returns a cons cell (ARGS . WRAPPED-P), or nil when RAW has no arguments."
+  (when-let* ((obj (agent-ide-transcript--parse-json-object raw)))
+    (let ((wrapped-entry
+           (seq-find (lambda (key) (map-contains-key obj key))
+                     agent-ide-transcript--wrapper-input-keys)))
+      (if wrapped-entry
+          (when-let* ((inner (agent-ide-transcript--parse-json-object
+                              (map-elt obj wrapped-entry))))
+            (cons inner t))
+        (cons obj nil)))))
+
+(defun agent-ide-transcript--structured-raw-input-p (raw)
+  "Return non-nil when RAW has structured parameters to summarize."
+  (when-let* ((extracted (agent-ide-transcript--raw-input-args raw))
+              (args (car extracted))
+              (wrapped (cdr extracted)))
+    (or wrapped
+        (> (length args) 1)
+        (and (= (length args) 1)
+             (not (memq (caar args) agent-ide-transcript--direct-input-keys))))))
+
+(defun agent-ide-transcript--key-name (key)
+  "Return KEY (symbol or string) as a string."
+  (if (symbolp key) (symbol-name key) (format "%s" key)))
+
+(defun agent-ide-transcript--format-param-value (value)
+  "Format parameter VALUE concisely for single-line display, or nil if empty."
+  (cond
+   ((null value) nil)
+   ((eq value t) "true")
+   ((eq value :false) "false")
+   ((numberp value) (number-to-string value))
+   ((stringp value)
+    (let ((clean (string-trim (replace-regexp-in-string "[[:space:]\n\r\t]+" " " value))))
+      (unless (string-empty-p clean)
+        (let ((short (if (> (string-width clean) 60)
+                         (truncate-string-to-width clean 60 nil nil "…")
+                       clean)))
+          (if (string-match-p "[[:space:],=]" short)
+              (format "\"%s\"" short)
+            short)))))
+   ((vectorp value)
+    (let ((len (length value)))
+      (cond
+       ((= len 0) nil)
+       ((and (<= len 3)
+             (cl-every (lambda (v) (or (stringp v) (numberp v) (memq v '(t :false))))
+                       (append value nil)))
+        (let ((items (delq nil (mapcar #'agent-ide-transcript--format-param-value
+                                       (append value nil)))))
+          (when items (format "[%s]" (string-join items ", ")))))
+       (t (format "[%d items]" len)))))
+   ((agent-ide-transcript--alist-object-p value)
+    (if value "{...}" nil))
+   (t
+    (let ((s (format "%s" value)))
+      (if (> (string-width s) 40)
+          (truncate-string-to-width s 40 nil nil "…")
+        s)))))
+
+(defun agent-ide-transcript--order-input-entries (args)
+  "Order ARGS alist so high-signal parameter keys appear first."
+  (let (priority rest)
+    (dolist (entry args)
+      (let* ((name (downcase (agent-ide-transcript--key-name (car entry))))
+             (rank (cl-position name agent-ide-transcript--priority-input-keys
+                                :test #'string=)))
+        (if rank
+            (push (cons rank entry) priority)
+          (push entry rest))))
+    (append (mapcar #'cdr (sort priority (lambda (a b) (< (car a) (car b)))))
+            (nreverse rest))))
+
+(defun agent-ide-transcript--format-raw-input-summary (raw &optional max-width)
+  "Return a compact single-line `key=value' summary for structured RAW input."
+  (when-let* ((extracted (agent-ide-transcript--raw-input-args raw))
+              (args (car extracted)))
+    (let ((limit (or max-width 96))
+          (parts nil))
+      (dolist (entry (agent-ide-transcript--order-input-entries args))
+        (when-let* ((val-str (agent-ide-transcript--format-param-value (cdr entry))))
+          (push (format "%s=%s" (agent-ide-transcript--key-name (car entry)) val-str)
+                parts)))
+      (when parts
+        (let ((joined (string-join (nreverse parts) ", ")))
+          (if (> (string-width joined) limit)
+              (truncate-string-to-width joined limit nil nil "…")
+            joined))))))
+
+(defun agent-ide-transcript--format-raw-input-json (raw)
+  "Return pretty-printed JSON block for structured RAW input, or nil."
+  (when-let* ((extracted (agent-ide-transcript--raw-input-args raw))
+              (args (car extracted)))
+    (condition-case nil
+        (let ((json-encoding-pretty-print t)
+              (json-encoding-default-indentation "  "))
+          (format "Input:\n```json\n%s\n```"
+                  (string-trim-right (json-encode args))))
+      (error nil))))
+
 (defun agent-ide-transcript--tool-summary-text (tool-call &optional heading-title)
   "Return compact summary text for TOOL-CALL.
 When HEADING-TITLE is non-nil, prefer a candidate distinct from it and
 avoid falling back to a bare tool name or generic category."
   (let* ((raw (map-elt tool-call 'rawInput))
-         (input (when raw
-                  (seq-some
-                   (lambda (key)
-                     (agent-ide-transcript--command-string (map-elt raw key)))
-                   '(CommandLine command query queries pattern path Path file url))))
+         (structured-p (agent-ide-transcript--structured-raw-input-p raw))
+         (structured-input (when structured-p
+                             (agent-ide-transcript--format-raw-input-summary raw)))
+         (direct-input (when (and raw (not structured-p))
+                         (seq-some
+                          (lambda (key)
+                            (agent-ide-transcript--command-string (map-elt raw key)))
+                          agent-ide-transcript--direct-input-keys)))
+         (input (or structured-input direct-input))
          (raw-title (agent-ide-transcript--nonblank-string (map-elt tool-call 'title)))
          (tool-name (agent-ide-transcript--tool-heading-name tool-call))
          (kind (agent-ide-transcript--nonblank-string (map-elt tool-call 'kind)))
@@ -680,22 +817,51 @@ ACP `tool_call_update' events report arguments in their `title' field."
   "Return body text for TOOL-CALL."
   (let* ((raw (map-elt tool-call 'rawInput))
          (command (agent-ide-transcript--raw-command-string raw))
-         (description (map-elt raw 'description))
+         (description (and (agent-ide-transcript--alist-object-p raw)
+                           (map-elt raw 'description)))
+         (structured-json (and (not command)
+                               (agent-ide-transcript--structured-raw-input-p raw)
+                               (agent-ide-transcript--format-raw-input-json raw)))
          (content (agent-ide-transcript--content-text
                    (map-elt tool-call 'content)))
+         (has-content (and (stringp content) (not (string-empty-p (string-trim content)))))
          (parts nil))
     (when command
       (push (format "Command: %s" command) parts))
     (when description
       (push (format "Description: %s" description) parts))
-    (when (and content (not (string-empty-p content)))
-      (push content parts))
+    (when structured-json
+      (push structured-json parts))
+    (when has-content
+      (push (if structured-json
+                (format "Output:\n%s" content)
+              content)
+            parts))
     (string-join (nreverse parts) "\n\n")))
+
+(defun agent-ide-transcript--tool-input-cache (session)
+  "Return hash table caching `rawInput' by tool call ID for SESSION."
+  (or (agent-ide--session-metadata-get session :tool-inputs)
+      (agent-ide--session-metadata-put
+       session :tool-inputs (make-hash-table :test 'equal))))
+
+(defun agent-ide-transcript--merge-cached-input (session tool-id update)
+  "Cache `rawInput' from UPDATE under TOOL-ID, or fill it from cache if absent."
+  (let* ((cache (agent-ide-transcript--tool-input-cache session))
+         (raw (map-elt update 'rawInput)))
+    (cond
+     (raw
+      (puthash tool-id raw cache)
+      update)
+     ((gethash tool-id cache)
+      (cons (cons 'rawInput (gethash tool-id cache)) update))
+     (t update))))
 
 (defun agent-ide-transcript--render-tool (session update)
   "Render ACP tool UPDATE for SESSION."
   (let* ((tool-id (agent-ide-transcript--tool-id update))
-         (display (agent-ide-transcript--codex-tool-display update)))
+         (enriched (agent-ide-transcript--merge-cached-input session tool-id update))
+         (display (agent-ide-transcript--codex-tool-display enriched)))
     (agent-ide-renderer-update-tool
      session
      tool-id
@@ -708,10 +874,11 @@ ACP `tool_call_update' events report arguments in their `title' field."
 (defun agent-ide-transcript--render-tool-update (session update)
   "Render ACP tool UPDATE for SESSION."
   (let* ((tool-id (agent-ide-transcript--tool-id update))
+         (enriched (agent-ide-transcript--merge-cached-input session tool-id update))
          (existing (agent-ide-renderer--tool-record session tool-id))
          (existing-title (and existing (plist-get existing :title)))
          (display (agent-ide-transcript--codex-tool-display
-                   update t existing-title)))
+                   enriched t existing-title)))
     (agent-ide-renderer-update-tool
      session
      tool-id
@@ -805,6 +972,7 @@ Called only after a successful load.  Historical messages never run live hooks."
             (agent-ide-session-prompt-history-index session) nil
             (agent-ide-session-usage session) nil)
       (agent-ide--session-metadata-put session :context-usage nil)
+      (agent-ide--session-metadata-put session :tool-inputs nil)
       (agent-ide-renderer-initialize-buffer session)
       (agent-ide--session-metadata-put session :replaying t)
       (agent-ide--session-metadata-put session :replay-last-kind nil)

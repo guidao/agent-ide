@@ -735,6 +735,65 @@
       (should (search-forward "└ 北京天气 [expand]" nil t))
       (should-not (search-forward "└ Tool call" nil t)))))
 
+(ert-deftest agent-ide-transcript-renders-structured-mcp-raw-input-and-preserves-across-updates ()
+  "Structured JSON `rawInput' renders compact summary and pretty JSON Input+Output."
+  (with-temp-buffer
+    (agent-ide-session-mode)
+    (let ((session (agent-ide-session-mode-test--session)))
+      (setq-local agent-ide--session session)
+      (agent-ide-renderer-initialize-buffer session)
+      ;; Initial tool_call with wrapped Arguments (like MCP tools).
+      (agent-ide-transcript--render-tool
+       session
+       '((sessionUpdate . "tool_call")
+         (toolCallId . "mcp-1")
+         (title . "MCP Tool prometheus_query_range")
+         (status . "in_progress")
+         (rawInput . ((ServerName . "obs_mcp")
+                      (ToolName . "prometheus_query_range")
+                      (Arguments . ((step . "30s")
+                                    (query . "sum(rate(http_requests_total[5m]))")
+                                    (start . 1798167600)))))))
+      ;; Follow-up tool_call_update with only content (no rawInput).
+      (agent-ide-transcript--render-tool-update
+       session
+       '((sessionUpdate . "tool_call_update")
+         (toolCallId . "mcp-1")
+         (status . "completed")
+         (content . "{\"series\": []}")))
+      (goto-char (point-min))
+      (should (search-forward "* MCP Tool prometheus_query_range" nil t))
+      ;; Priority key `query' comes first, followed by remaining args.
+      (should (search-forward
+               "└ query=sum(rate(http_requests_total[5m])), step=30s, start=1798167600 [expand]"
+               nil t))
+      (let* ((record (gethash "mcp-1" (agent-ide-session-tool-calls session)))
+             (expanded (plist-get record :expanded-output)))
+        (should (string-match-p "Input:\n```json" expanded))
+        (should (string-match-p "\"query\": \"sum(rate(http_requests_total\\[5m\\]))\"" expanded))
+        (should (string-match-p "Output:\n{\"series\": \\[\\]}" expanded))))))
+
+(ert-deftest agent-ide-transcript-empty-mcp-raw-input-stays-single-line ()
+  "Empty structured `rawInput' does not add an empty summary line or Input block."
+  (with-temp-buffer
+    (agent-ide-session-mode)
+    (let ((session (agent-ide-session-mode-test--session)))
+      (setq-local agent-ide--session session)
+      (agent-ide-renderer-initialize-buffer session)
+      (agent-ide-transcript--render-tool
+       session
+       '((sessionUpdate . "tool_call")
+         (toolCallId . "mcp-empty")
+         (title . "MCP Tool get_current_timestamp")
+         (status . "completed")
+         (rawInput . ((ServerName . "obs_mcp")
+                      (ToolName . "get_current_timestamp")
+                      (Arguments . nil)))
+         (content . "1798168234")))
+      (let* ((record (gethash "mcp-empty" (agent-ide-session-tool-calls session))))
+        (should (equal (plist-get record :body) ""))
+        (should (equal (plist-get record :expanded-output) "1798168234"))))))
+
 (ert-deftest agent-ide-renderer-permission-uses-codex-style ()
   "Permission requests render as Codex-style approval blocks."
   (with-temp-buffer
