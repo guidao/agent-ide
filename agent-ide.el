@@ -175,6 +175,18 @@ Set to nil or zero to disable spinner animation."
                  (number :tag "Seconds"))
   :group 'agent-ide)
 
+(defcustom agent-ide-auto-collapse-tools t
+  "When non-nil, auto-collapse completed tool runs once a reply starts or ends.
+Contiguous tool calls (and interleaved Thinking blocks) fold into a
+single clickable summary line (e.g. `▸ 6 steps · 1 file change · 8.4s')."
+  :type 'boolean
+  :group 'agent-ide)
+
+(defcustom agent-ide-auto-collapse-tools-min-count 1
+  "Minimum number of tool calls in a contiguous run before auto-collapsing."
+  :type 'integer
+  :group 'agent-ide)
+
 ;;;###autoload
 (defcustom agent-ide-model nil
   "Default model ID applied after session creation using the backend config API.

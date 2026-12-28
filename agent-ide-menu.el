@@ -45,6 +45,7 @@
 (declare-function agent-ide-preview-latex "agent-ide-latex" ())
 (declare-function agent-ide-preview-media "agent-ide-media" ())
 (declare-function agent-ide-table-refresh "agent-ide-table" (&optional force))
+(declare-function agent-ide-toggle-all-tool-groups "agent-ide-renderer" ())
 (declare-function agent-ide-reload-all "agent-ide-hotload" ())
 
 (defvar agent-ide-mode-line-enable)
@@ -379,6 +380,12 @@ Set to nil to disable the global binding (the menu remains bound to
   (agent-ide-menu--with-session
     (agent-ide-table-refresh t)))
 
+(defun agent-ide-menu-toggle-tool-groups ()
+  "Collapse or expand all tool groups in the current or project session."
+  (interactive)
+  (agent-ide-menu--with-session
+    (agent-ide-toggle-all-tool-groups)))
+
 ;;; Transient prefix definition
 
 ;;;###autoload (autoload 'agent-ide-menu "agent-ide-menu" nil t)
@@ -454,6 +461,8 @@ Set to nil to disable the global binding (the menu remains bound to
    ("I" "Media" agent-ide-menu-refresh-media
     :inapt-if-not agent-ide-menu--has-session-p)
    ("T" "Tables" agent-ide-menu-refresh-tables
+    :inapt-if-not agent-ide-menu--has-session-p)
+   ("G" "Tool groups" agent-ide-menu-toggle-tool-groups
     :inapt-if-not agent-ide-menu--has-session-p)
    ("g" "Reload agent-ide" agent-ide-reload-all
     :if (lambda () (fboundp 'agent-ide-reload-all)))])

@@ -987,6 +987,7 @@ Called only after a successful load.  Historical messages never run live hooks."
         (agent-ide--session-metadata-put session :replaying nil)
         (agent-ide-renderer-finish-stream session)
         (agent-ide-renderer-reset-stream session)
+        (agent-ide-renderer-finalize-tool-group session t)
         (agent-ide-renderer-create-prompt session t)
         (agent-ide-renderer-replace-current-input session draft))
       (agent-ide--session-metadata-put session :has-transcript t))))

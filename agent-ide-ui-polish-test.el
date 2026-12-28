@@ -165,5 +165,104 @@
         (should (equal (agent-ide-renderer--placeholder-text session)
                        agent-ide-running-placeholder-text))))))
 
+(ert-deftest agent-ide-ui-polish-auto-collapses-contiguous-tool-group-on-reply ()
+  "Contiguous tool calls and thinking auto-collapse when Assistant replies, and toggle cleanly."
+  (with-temp-buffer
+    (agent-ide-session-mode)
+    (let ((session (agent-ide-ui-polish-test--make-session))
+          (agent-ide-auto-collapse-tools t)
+          (agent-ide-auto-collapse-tools-min-count 1))
+      (setq-local agent-ide--session session)
+      (agent-ide-renderer-initialize-buffer session)
+      (agent-ide-renderer-create-prompt session)
+      ;; Simulate a real submitted turn so `:active-input-boundary-marker' is set
+      ;; and Assistant output is inserted right at the end of the tool run.
+      (agent-ide-freeze-user-prompt session "edit foo.el")
+      ;; Interleaved thinking + 2 completed tools (one with diff).
+      (agent-ide-renderer-append-stream-chunk session 'thought "Checking files...")
+      (agent-ide-transcript--render-tool
+       session
+       '((sessionUpdate . "tool_call")
+         (toolCallId . "t1")
+         (name . "read_file")
+         (title . "File foo.el")
+         (status . "completed")
+         (content . "contents")))
+      (agent-ide-transcript--render-tool
+       session
+       '((sessionUpdate . "tool_call")
+         (toolCallId . "t2")
+         (status . "completed")
+         (content . [((type . "diff")
+                      (path . "/tmp/foo.el")
+                      (diff . "--- a/foo.el\n+++ b/foo.el\n@@ -1 +1 @@\n-old\n+new"))])))
+      ;; Before Assistant replies, tools are still expanded live.
+      (should-not (agent-ide--session-metadata-get session :tool-groups))
+      ;; Assistant begins replying -> tool group auto-collapses!
+      (agent-ide-renderer-append-stream-chunk session 'message "Done editing foo.el.")
+      (agent-ide-renderer-finish-stream session)
+      (let* ((groups (agent-ide--session-metadata-get session :tool-groups))
+             (group (car groups))
+             (body-ov (plist-get group :body-overlay))
+             (header-ov (plist-get group :header-overlay))
+             (header (overlay-get header-ov 'before-string)))
+        (should (= (length groups) 1))
+        (should (plist-get group :collapsed))
+        (should (eq (overlay-get body-ov 'invisible) t))
+        (should (eq (overlay-get body-ov 'keymap) agent-ide-tool-group-map))
+        (should (string-match-p "2 steps" header))
+        (should (string-match-p "1 file change" header))
+        ;; Tool content is hidden inside `body-ov'.
+        (goto-char (point-min))
+        (should (search-forward "+new" nil t))
+        (should (invisible-p (match-beginning 0)))
+        ;; Assistant heading and reply stay strictly outside and visible.
+        (goto-char (point-min))
+        (should (search-forward "Assistant" nil t))
+        (should (<= (overlay-end body-ov) (match-beginning 0)))
+        (should-not (invisible-p (match-beginning 0)))
+        (should (search-forward "Done editing foo.el." nil t))
+        (should-not (invisible-p (match-beginning 0)))
+        ;; Expanding clears body overlay keymap so inner buttons work unshadowed.
+        (agent-ide-toggle-tool-group (overlay-start body-ov))
+        (should-not (plist-get group :collapsed))
+        (should-not (overlay-get body-ov 'invisible))
+        (should-not (overlay-get body-ov 'keymap))
+        (should (string-match-p "\\[hide\\]" (overlay-get header-ov 'before-string)))
+        ;; Toggle-all collapses it back.
+        (agent-ide-toggle-all-tool-groups)
+        (should (plist-get group :collapsed))
+        (should (eq (overlay-get body-ov 'invisible) t))))))
+
+(ert-deftest agent-ide-ui-polish-lone-thinking-and-permissions-not-collapsed ()
+  "Lone thinking blocks without tools and pending permissions are never auto-collapsed."
+  (with-temp-buffer
+    (agent-ide-session-mode)
+    (let ((session (agent-ide-ui-polish-test--make-session))
+          (agent-ide-auto-collapse-tools t))
+      (setq-local agent-ide--session session)
+      (agent-ide-renderer-initialize-buffer session)
+      (agent-ide-renderer-create-prompt session)
+      ;; Lone thinking followed by message -> no tool group created.
+      (agent-ide-renderer-append-stream-chunk session 'thought "Just thinking.")
+      (agent-ide-renderer-append-stream-chunk session 'message "Simple answer.")
+      (agent-ide-renderer-finish-stream session)
+      (should-not (agent-ide--session-metadata-get session :tool-groups))
+      ;; Tool followed by pending permission -> permission breaks group and stays visible.
+      (agent-ide-transcript--render-tool
+       session
+       '((sessionUpdate . "tool_call")
+         (toolCallId . "t-perm")
+         (name . "run_command")
+         (title . "make test")
+         (status . "completed")))
+      (agent-ide-renderer-insert-permission
+       session "perm-1" "rm -rf /tmp/x" "Command: rm -rf /tmp/x"
+       [((optionId . "allow") (name . "Allow"))] #'ignore)
+      (agent-ide-renderer-append-stream-chunk session 'message "Waiting.")
+      (goto-char (point-min))
+      (should (search-forward "[Approval required]" nil t))
+      (should-not (invisible-p (match-beginning 0))))))
+
 (provide 'agent-ide-ui-polish-test)
 ;;; agent-ide-ui-polish-test.el ends here

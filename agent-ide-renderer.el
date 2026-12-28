@@ -335,6 +335,12 @@ When nil or zero, busy prompt help displays its text unchanged.")
   "Seconds between spinner frames in the live execution activity bar.
 Set to nil or zero to keep the activity bar stationary.")
 
+(defvar agent-ide-auto-collapse-tools t
+  "When non-nil, auto-collapse completed tool runs once a reply starts or ends.")
+
+(defvar agent-ide-auto-collapse-tools-min-count 1
+  "Minimum number of tool calls in a contiguous run before auto-collapsing.")
+
 (defvar agent-ide-renderer--activity-frame 0
   "Current spinner frame index for live execution activity bars.")
 
@@ -545,7 +551,8 @@ When nil or zero, the icon is displayed without animation.")
   (agent-ide-renderer-refresh-faces)
   (dolist (session agent-ide--sessions)
     (agent-ide-renderer-refresh-session-input session)
-    (agent-ide-renderer-refresh-activity-bar session t)))
+    (agent-ide-renderer-refresh-activity-bar session t)
+    (agent-ide-renderer--refresh-tool-groups session)))
 
 (add-hook 'enable-theme-functions #'agent-ide-renderer-refresh-all-theme)
 
@@ -1334,6 +1341,302 @@ Optional DURATION and COLLAPSED format elapsed time and fold state."
       (when-let* ((overlay (get-text-property pos 'agent-ide-fold-overlay)))
         (delete-overlay overlay))
       (setq pos (next-single-property-change pos 'agent-ide-fold-overlay nil end)))))
+
+;;; Collapsible tool groups
+
+(defvar agent-ide-tool-group-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map [mouse-1] #'agent-ide-renderer--mouse-toggle-tool-group)
+    (define-key map [mouse-2] #'agent-ide-renderer--mouse-toggle-tool-group)
+    (define-key map (kbd "RET") #'agent-ide-toggle-tool-group)
+    (define-key map (kbd "<return>") #'agent-ide-toggle-tool-group)
+    (define-key map (kbd "TAB") #'agent-ide-toggle-tool-group)
+    map)
+  "Keymap for collapsible tool group headers and collapsed bodies.")
+
+;; Keep existing keymap updated on hot-reload.
+(define-key agent-ide-tool-group-map [mouse-1] #'agent-ide-renderer--mouse-toggle-tool-group)
+(define-key agent-ide-tool-group-map [mouse-2] #'agent-ide-renderer--mouse-toggle-tool-group)
+(define-key agent-ide-tool-group-map (kbd "RET") #'agent-ide-toggle-tool-group)
+(define-key agent-ide-tool-group-map (kbd "<return>") #'agent-ide-toggle-tool-group)
+(define-key agent-ide-tool-group-map (kbd "TAB") #'agent-ide-toggle-tool-group)
+
+(defun agent-ide-renderer--tool-group-diff-count (record)
+  "Return number of file changes represented by tool RECORD."
+  (let ((title (or (plist-get record :title) ""))
+        (body (or (plist-get record :body) "")))
+    (cond
+     ((string-match "\\`Prepared \\([0-9]+\\) file " title)
+      (string-to-number (match-string 1 title)))
+     ((string-match-p "\\[open diff\\]" body) 1)
+     (t 0))))
+
+(defun agent-ide-renderer--tool-group-summary-parts (session keys)
+  "Compute summary plist for tool KEYS in SESSION."
+  (let ((steps 0)
+        (files 0)
+        (failed 0)
+        (first-title nil)
+        (earliest nil)
+        (latest nil))
+    (dolist (key keys)
+      (when-let* ((rec (agent-ide-renderer--tool-record session key)))
+        (setq steps (1+ steps))
+        (unless first-title
+          (setq first-title (plist-get rec :title)))
+        (setq files (+ files (agent-ide-renderer--tool-group-diff-count rec)))
+        (when (eq (agent-ide-renderer--status-kind (plist-get rec :status)) 'error)
+          (setq failed (1+ failed)))
+        (when-let* ((s (plist-get rec :started-at)) ((numberp s)))
+          (setq earliest (if earliest (min earliest s) s)))
+        (when-let* ((f (plist-get rec :finished-at)) ((numberp f)))
+          (setq latest (if latest (max latest f) f)))))
+    (list :steps steps
+          :files files
+          :failed failed
+          :first-title first-title
+          :duration (when (and earliest latest (> latest earliest))
+                      (- latest earliest)))))
+
+(defun agent-ide-renderer--tool-group-header-string (session group collapsed)
+  "Build clickable `before-string' header for tool GROUP in SESSION."
+  (let* ((keys (plist-get group :keys))
+         (info (agent-ide-renderer--tool-group-summary-parts session keys))
+         (steps (plist-get info :steps))
+         (files (plist-get info :files))
+         (failed (plist-get info :failed))
+         (first-title (plist-get info :first-title))
+         (duration (plist-get info :duration))
+         (chevron (agent-ide-renderer--status-icon
+                   (if collapsed 'chevron-right 'chevron-down)
+                   (if collapsed "▸" "▾")
+                   'agent-ide-card-bar-muted-face))
+         (step-label (if (= steps 1) "1 step" (format "%d steps" steps)))
+         (parts
+          (delq nil
+                (list
+                 (propertize step-label 'face 'agent-ide-card-meta-face)
+                 (when (and (= steps 1) (stringp first-title)
+                            (not (string-empty-p first-title))
+                            (zerop files))
+                   (propertize (truncate-string-to-width first-title 48 nil nil "…")
+                               'face 'agent-ide-card-meta-face))
+                 (when (> files 0)
+                   (propertize (format "%d file %s" files (if (= files 1) "change" "changes"))
+                               'face 'agent-ide-card-meta-face))
+                 (when (> failed 0)
+                   (propertize (format "%d failed" failed)
+                               'face 'agent-ide-card-bar-error-face))
+                 (when-let* ((dur-str (and duration
+                                           (agent-ide-renderer--format-duration duration))))
+                   (propertize dur-str 'face 'agent-ide-card-meta-face)))))
+         (sep (propertize " · " 'face 'agent-ide-card-meta-face))
+         (toggle-hint (unless collapsed
+                        (propertize "  [hide]" 'face 'agent-ide-card-meta-face)))
+         (line (concat chevron " " (string-join parts sep) (or toggle-hint "") "\n"))
+         (body-ov (plist-get group :body-overlay))
+         (map (make-sparse-keymap))
+         (handler (lambda (&optional _event)
+                    (interactive)
+                    (agent-ide-renderer--set-tool-group-collapsed
+                     session group (not (plist-get group :collapsed))))))
+    (define-key map [mouse-1] handler)
+    (define-key map [mouse-2] handler)
+    (define-key map (kbd "RET") handler)
+    (define-key map (kbd "<return>") handler)
+    (define-key map (kbd "TAB") handler)
+    (add-text-properties
+     0 (1- (length line))
+     (list 'keymap map
+           'mouse-face 'highlight
+           'pointer 'hand
+           'follow-link t
+           'agent-ide-tool-group-body-overlay body-ov
+           'help-echo (if collapsed
+                          "Click or press RET to expand tool steps"
+                        "Click to collapse tool steps"))
+     line)
+    line))
+
+(defun agent-ide-renderer--set-tool-group-collapsed (session group collapsed)
+  "Set tool GROUP in SESSION to COLLAPSED (t or nil)."
+  (let ((header-ov (plist-get group :header-overlay))
+        (body-ov (plist-get group :body-overlay)))
+    (when (and (overlayp header-ov) (overlay-buffer header-ov)
+               (overlayp body-ov) (overlay-buffer body-ov))
+      (plist-put group :collapsed collapsed)
+      (overlay-put body-ov 'invisible (and collapsed t))
+      ;; Only attach group keymap to body while collapsed so inner buttons
+      ;; ([expand], [open diff], [copy], fold) remain unshadowed when expanded.
+      (overlay-put body-ov 'keymap (when collapsed agent-ide-tool-group-map))
+      (overlay-put header-ov 'before-string
+                   (agent-ide-renderer--tool-group-header-string
+                    session group collapsed)))))
+
+(defun agent-ide-renderer--refresh-tool-groups (session)
+  "Refresh all tool group header overlays in SESSION after theme changes."
+  (when (and (agent-ide-session-p session)
+             (buffer-live-p (agent-ide-session-buffer session)))
+    (with-current-buffer (agent-ide-session-buffer session)
+      (let (alive)
+        (dolist (group (agent-ide--session-metadata-get session :tool-groups))
+          (let ((header-ov (plist-get group :header-overlay))
+                (body-ov (plist-get group :body-overlay)))
+            (when (and (overlayp header-ov) (overlay-buffer header-ov)
+                       (overlayp body-ov) (overlay-buffer body-ov))
+              (overlay-put header-ov 'before-string
+                           (agent-ide-renderer--tool-group-header-string
+                            session group (plist-get group :collapsed)))
+              (push group alive))))
+        (agent-ide--session-metadata-put session :tool-groups (nreverse alive))))))
+
+(defun agent-ide-renderer--record-tool-group-span (session start end &optional tool-key)
+  "Extend SESSION's active contiguous tool group to cover START..END.
+When TOOL-KEY is non-nil (and not a plan/commands card), add it to the group."
+  (when (and (agent-ide-session-p session)
+             (not (member tool-key '("plan" "available-commands"))))
+    (let* ((group (agent-ide--session-metadata-get session :active-tool-group))
+           (content-start (if (and (< start end) (eq (char-after start) ?\n))
+                              (1+ start)
+                            start)))
+      (unless (and group
+                   (markerp (plist-get group :start))
+                   (marker-buffer (plist-get group :start)))
+        (setq group (list :start (copy-marker content-start nil)
+                          :end (copy-marker end nil)
+                          :keys nil))
+        (agent-ide--session-metadata-put session :active-tool-group group))
+      (when (< content-start (marker-position (plist-get group :start)))
+        (set-marker (plist-get group :start) content-start))
+      (when (> end (marker-position (plist-get group :end)))
+        (set-marker (plist-get group :end) end))
+      (when (and tool-key (not (member tool-key (plist-get group :keys))))
+        (plist-put group :keys (append (plist-get group :keys) (list tool-key)))))))
+
+(defun agent-ide-renderer--clear-active-tool-group (session)
+  "Discard SESSION's active uncollapsed tool group tracker without collapsing."
+  (when-let* ((group (agent-ide--session-metadata-get session :active-tool-group)))
+    (when (markerp (plist-get group :start))
+      (set-marker (plist-get group :start) nil))
+    (when (markerp (plist-get group :end))
+      (set-marker (plist-get group :end) nil))
+    (agent-ide--session-metadata-put session :active-tool-group nil)))
+
+(defun agent-ide-renderer--tool-group-ready-p (session keys)
+  "Return non-nil when all tool records for KEYS in SESSION can be collapsed."
+  (and (>= (length keys) (max 1 (or agent-ide-auto-collapse-tools-min-count 1)))
+       (cl-every
+        (lambda (key)
+          (let ((rec (agent-ide-renderer--tool-record session key)))
+            (or (null rec)
+                (and (not (plist-get rec :pending))
+                     (not (member (downcase (or (plist-get rec :status) ""))
+                                  '("running" "in_progress" "in-progress"
+                                    "pending" "working")))))))
+        keys)))
+
+(defun agent-ide-renderer-finalize-tool-group (session &optional force)
+  "Collapse SESSION's active tool group when auto-collapse is enabled.
+When FORCE is non-nil, collapse even if a tool lacked a terminal status
+\(for example, when the turn itself has finished and returned to idle)."
+  (when (and (agent-ide-session-p session)
+             (buffer-live-p (agent-ide-session-buffer session)))
+    (when-let* ((active (agent-ide--session-metadata-get session :active-tool-group)))
+      (let* ((start-m (plist-get active :start))
+             (end-m (plist-get active :end))
+             (keys (plist-get active :keys))
+             (start (and (markerp start-m) (marker-buffer start-m)
+                         (marker-position start-m)))
+             (end (and (markerp end-m) (marker-buffer end-m)
+                       (marker-position end-m))))
+        ;; Reconcile end against live tool records in case the last tool grew
+        ;; during an update (for example, auto-expanding a diff).
+        (dolist (key keys)
+          (when-let* ((rec (agent-ide-renderer--tool-record session key))
+                      (rm (plist-get rec :end))
+                      ((markerp rm))
+                      ((marker-buffer rm)))
+            (setq end (if end (max end (marker-position rm)) (marker-position rm)))))
+        (when (and agent-ide-auto-collapse-tools
+                   start end (< start end)
+                   (>= (length keys)
+                       (max 1 (or agent-ide-auto-collapse-tools-min-count 1)))
+                   (or force
+                       (agent-ide-renderer--tool-group-ready-p session keys)))
+          (with-current-buffer (agent-ide-session-buffer session)
+            ;; Keep `rear-advance' nil so the subsequent Assistant heading and
+            ;; streamed reply inserted at `end' are never swallowed by `body-ov'.
+            (let* ((body-ov (make-overlay start end (current-buffer) nil nil))
+                   (header-ov (make-overlay start start (current-buffer) nil nil))
+                   (group (list :header-overlay header-ov
+                                :body-overlay body-ov
+                                :keys (copy-sequence keys)
+                                :collapsed t)))
+              (overlay-put body-ov 'agent-ide-tool-group group)
+              (overlay-put body-ov 'evaporate t)
+              (overlay-put header-ov 'agent-ide-tool-group-header group)
+              (overlay-put header-ov 'priority 5)
+              (agent-ide-renderer--set-tool-group-collapsed session group t)
+              (agent-ide--session-metadata-put
+               session :tool-groups
+               (cons group (agent-ide--session-metadata-get session :tool-groups)))))))
+      (agent-ide-renderer--clear-active-tool-group session))))
+
+(defun agent-ide-renderer--tool-group-at (pos)
+  "Return tool group plist covering POS, or nil."
+  (or (cl-some (lambda (ov)
+                 (or (overlay-get ov 'agent-ide-tool-group)
+                     (overlay-get ov 'agent-ide-tool-group-header)))
+               (overlays-at pos))
+      (when (> pos (point-min))
+        (cl-some (lambda (ov)
+                   (or (overlay-get ov 'agent-ide-tool-group)
+                       (overlay-get ov 'agent-ide-tool-group-header)))
+                 (overlays-at (1- pos))))))
+
+(defun agent-ide-renderer--mouse-toggle-tool-group (event)
+  "Toggle tool group clicked in mouse EVENT."
+  (interactive "e")
+  (when-let* ((win (posn-window (event-start event)))
+              (pos (agent-ide-renderer--event-point event)))
+    (with-selected-window win
+      (agent-ide-toggle-tool-group pos))))
+
+;;;###autoload
+(defun agent-ide-toggle-tool-group (&optional pos)
+  "Toggle the collapsed tool group at POS (or point)."
+  (interactive)
+  (let* ((session (or (agent-ide--session-for-buffer)
+                      (user-error "No Agent IDE session")))
+         (group (agent-ide-renderer--tool-group-at (or pos (point)))))
+    (unless group
+      (user-error "No tool group at point"))
+    (agent-ide-renderer--set-tool-group-collapsed
+     session group (not (plist-get group :collapsed)))))
+
+;;;###autoload
+(defun agent-ide-toggle-all-tool-groups ()
+  "Toggle all tool groups in the current Agent IDE session buffer.
+Collapses all groups if any are currently expanded; otherwise expands all."
+  (interactive)
+  (let* ((session (or (agent-ide--session-for-buffer)
+                      (user-error "No Agent IDE session")))
+         (groups (cl-remove-if-not
+                  (lambda (g)
+                    (let ((ov (plist-get g :body-overlay)))
+                      (and (overlayp ov) (overlay-buffer ov))))
+                  (agent-ide--session-metadata-get session :tool-groups))))
+    (unless groups
+      (user-error "No tool groups in this session"))
+    (let ((target-collapsed (cl-some (lambda (g) (not (plist-get g :collapsed)))
+                                     groups)))
+      (dolist (group groups)
+        (agent-ide-renderer--set-tool-group-collapsed
+         session group target-collapsed))
+      (message "%s %d tool %s"
+               (if target-collapsed "Collapsed" "Expanded")
+               (length groups)
+               (if (= (length groups) 1) "group" "groups")))))
 
 (defun agent-ide-renderer--diff-line-face (line)
   "Return the face to use for diff LINE."
@@ -2552,6 +2855,8 @@ Use a compact text fallback in terminals and builds without PNG support."
 (defun agent-ide-renderer-initialize-buffer (session)
   "Initialize SESSION transcript buffer."
   (with-current-buffer (agent-ide-session-buffer session)
+    (agent-ide--session-metadata-put session :active-tool-group nil)
+    (agent-ide--session-metadata-put session :tool-groups nil)
     (agent-ide-table-cleanup)
     (agent-ide-renderer--writable
       (erase-buffer)
@@ -3078,6 +3383,7 @@ When VERBATIM is non-nil, preserve trailing whitespace for draft restoration."
 
 (defun agent-ide-renderer-freeze-current-input (session)
   "Freeze SESSION current input region."
+  (agent-ide-renderer-finalize-tool-group session t)
   (with-current-buffer (agent-ide-session-buffer session)
     (agent-ide-renderer--stop-placeholder-animation session)
     (when-let* ((placeholder (agent-ide--session-metadata-get
@@ -3119,6 +3425,8 @@ When VERBATIM is non-nil, preserve trailing whitespace for draft restoration."
                     (markerp (agent-ide-session-current-stream-marker session))
                     (marker-buffer (agent-ide-session-current-stream-marker session)))
          (agent-ide-renderer-reset-stream session)
+         (when (memq kind '(message user))
+           (agent-ide-renderer-finalize-tool-group session (eq kind 'user)))
          (let* ((title (agent-ide-renderer--stream-title kind))
                 (fold (and (eq kind 'thought)
                            (agent-ide-renderer--insert-foldable-block
@@ -3202,7 +3510,8 @@ When VERBATIM is non-nil, preserve trailing whitespace for draft restoration."
                                    (agent-ide-renderer--card-bar 'muted))
                 (put-text-property bstart end 'wrap-prefix
                                    (agent-ide-renderer--card-wrap-prefix 'muted))
-                (put-text-property bstart end 'agent-ide-card-kind 'muted))
+                (put-text-property bstart end 'agent-ide-card-kind 'muted)
+                (agent-ide-renderer--record-tool-group-span session bstart end))
               (when (and button (button-start button))
                 (button-put button 'agent-ide-thinking-meta
                             (list :streaming nil :duration duration :line-count lines))
@@ -3503,7 +3812,13 @@ button contents and COLLAPSED hides the compact body."
                   (setq record (plist-put record :pending nil))
                   (setq record (plist-put record :options nil))
                   (setq record (plist-put record :respond-fn nil)))
-                (agent-ide-renderer--put-tool-record session key record)))
+                (agent-ide-renderer--put-tool-record session key record)
+                (let ((active (agent-ide--session-metadata-get session :active-tool-group)))
+                  (when (and (not (plist-get record :permission))
+                             (or (not live)
+                                 (and active (member key (plist-get active :keys)))))
+                    (agent-ide-renderer--record-tool-group-span
+                     session start (point) key)))))
             (agent-ide-renderer--restore-input-point-marker restore-point))
           (agent-ide-renderer-refresh-activity-bar session)
           (agent-ide--touch-session session)
@@ -3515,6 +3830,7 @@ button contents and COLLAPSED hides the compact body."
 KEY identifies the block.  TITLE and BODY are text.  OPTIONS are ACP
 permission options.  RESPOND-FN receives the chosen option id."
   (agent-ide-renderer-reset-stream session)
+  (agent-ide-renderer--clear-active-tool-group session)
   (with-current-buffer (agent-ide-session-buffer session)
     (let* ((insert-pos (agent-ide-renderer--insert-position session))
            (restore-point (agent-ide-renderer--input-point-marker session))
