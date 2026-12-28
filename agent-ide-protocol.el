@@ -203,6 +203,49 @@ When ON-COMPLETE is non-nil, call it after the request finishes."
                           (format "set_model failed: %S" error))))
                    (when on-complete (funcall on-complete))))))
 
+(defun agent-ide-protocol--merge-config-options (session preferred defaults)
+  "Merge PREFERRED and DEFAULTS config option alists for SESSION.
+PREFERRED entries take precedence over DEFAULTS targeting the same option."
+  (let ((seen (make-hash-table :test 'equal))
+        (result nil))
+    (dolist (entries (list preferred defaults))
+      (dolist (entry entries)
+        (when (and (consp entry) (stringp (car entry)))
+          (let* ((key (car entry))
+                 (opt (agent-ide-config-find session key))
+                 (canonical (or (and opt (map-elt opt 'id)) key)))
+            (unless (gethash canonical seen)
+              (puthash canonical t seen)
+              (push entry result))))))
+    (nreverse result)))
+
+(defun agent-ide-protocol--apply-session-defaults (session &optional preferred)
+  "Apply configured default model and config options to SESSION.
+When PREFERRED is non-nil, its entries take precedence over configured
+defaults (for example, carrying over a forked source session's settings)."
+  (let* ((configured-defaults
+          (if (agent-ide--session-metadata-contains-p session :default-config-options)
+              (agent-ide--session-metadata-get session :default-config-options)
+            agent-ide-default-config-options))
+         (defaults (agent-ide-protocol--merge-config-options
+                    session preferred configured-defaults))
+         (model (if (agent-ide--session-metadata-contains-p session :model)
+                    (agent-ide--session-metadata-get session :model)
+                  agent-ide-model))
+         (model-config (agent-ide-config-category session "model"))
+         (model-overridden
+          (or (assoc "model" defaults)
+              (and model-config
+                   (assoc (map-elt model-config 'id) defaults)))))
+    (if (and model (not model-overridden))
+        (agent-ide-protocol-set-model
+         session model 'silent
+         (when defaults
+           (lambda ()
+             (agent-ide-config-apply-defaults session defaults))))
+      (when defaults
+        (agent-ide-config-apply-defaults session defaults)))))
+
 (defun agent-ide-protocol-new-session (session)
   "Create a new ACP session for SESSION."
   (agent-ide--set-status session "creating-session")
@@ -228,27 +271,7 @@ When ON-COMPLETE is non-nil, call it after the request finishes."
                  (unless (agent-ide-renderer-input-active-p session)
                    (agent-ide-renderer-create-prompt session))
                  ;; Apply default model and config options after session is ready.
-                 (let* ((defaults (if (agent-ide--session-metadata-contains-p
-                                       session :default-config-options)
-                                      (agent-ide--session-metadata-get
-                                       session :default-config-options)
-                                    agent-ide-default-config-options))
-                        (model (if (agent-ide--session-metadata-contains-p session :model)
-                                   (agent-ide--session-metadata-get session :model)
-                                 agent-ide-model))
-                        (model-config (agent-ide-config-category session "model"))
-                        (model-overridden
-                         (or (assoc "model" defaults)
-                             (and model-config
-                                  (assoc (map-elt model-config 'id) defaults)))))
-                   (if (and model (not model-overridden))
-                       (agent-ide-protocol-set-model
-                        session model 'silent
-                        (when defaults
-                          (lambda ()
-                            (agent-ide-config-apply-defaults session defaults))))
-                     (when defaults
-                       (agent-ide-config-apply-defaults session defaults)))))
+                 (agent-ide-protocol--apply-session-defaults session))
    :on-failure (lambda (error)
                  (agent-ide--set-status session "failed")
                  (agent-ide-renderer-update-header session)
@@ -361,7 +384,13 @@ Optional SOURCE-LABEL is displayed in the initial status message."
                     (or source-label "session")
                     source-session-id))
            (unless (agent-ide-renderer-input-active-p session)
-             (agent-ide-renderer-create-prompt session)))))
+             (agent-ide-renderer-create-prompt session))
+           ;; Preserve source session settings (e.g. mode/model) and fall back
+           ;; to configured defaults when the backend resets them on fork.
+           (let ((source-options
+                  (agent-ide--session-metadata-get session :fork-source-config-options)))
+             (agent-ide--session-metadata-put session :fork-source-config-options nil)
+             (agent-ide-protocol--apply-session-defaults session source-options)))))
      :on-failure
      (lambda (error)
        (agent-ide--set-status session "failed")

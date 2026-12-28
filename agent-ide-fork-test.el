@@ -151,6 +151,83 @@
       (when (file-directory-p worktree)
         (delete-directory worktree t)))))
 
+(ert-deftest agent-ide-fork-applies-source-and-default-config-options ()
+  "Forking carries over source mode/model and applies default config options."
+  (let* ((dir (file-name-as-directory (expand-file-name temporary-file-directory)))
+         (agent-ide--sessions nil)
+         (agent-ide--session-metadata (make-hash-table :test 'eq))
+         (agent-ide-default-config-options '(("mode" . "auto")
+                                             ("thought_level" . "high")))
+         (set-calls nil)
+         (source nil)
+         (forked nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-ide--make-client)
+                   (lambda (_s) '((:mock . t))))
+                  ((symbol-function 'agent-ide--subscribe-client) #'ignore)
+                  ((symbol-function 'agent-ide--display-buffer) #'ignore)
+                  ((symbol-function 'acp-make-initialize-request)
+                   (lambda (&rest _) '((:method . "initialize"))))
+                  ((symbol-function 'agent-ide-protocol-send-request)
+                   (lambda (_s req &rest args)
+                     (pcase (map-elt req :method)
+                       ("initialize"
+                        (funcall (plist-get args :on-success)
+                                 '((agentCapabilities
+                                    . ((sessionCapabilities (fork)))))))
+                       ("session/fork"
+                        ;; Backend resets mode to "default" on fork.
+                        (funcall (plist-get args :on-success)
+                                 '((sessionId . "forked-789")
+                                   (configOptions
+                                    . [((id . "mode") (category . "mode")
+                                        (type . "select") (currentValue . "default")
+                                        (options . [((value . "default") (name . "Default"))
+                                                    ((value . "auto") (name . "Auto"))
+                                                    ((value . "plan") (name . "Plan"))]))
+                                       ((id . "thought_level") (category . "thought_level")
+                                        (type . "select") (currentValue . "medium")
+                                        (options . [((value . "medium") (name . "Medium"))
+                                                    ((value . "high") (name . "High"))]))]))))
+                       ("session/set_config_option"
+                        (let ((cid (agent-ide--get-in req '(:params configId)))
+                              (val (agent-ide--get-in req '(:params value))))
+                          (push (cons cid val) set-calls)
+                          (funcall (plist-get args :on-success)
+                                   `((configOptions
+                                      . [((id . "mode") (category . "mode")
+                                          (type . "select")
+                                          (currentValue . ,(if (equal cid "mode") val "auto"))
+                                          (options . [((value . "default") (name . "Default"))
+                                                      ((value . "auto") (name . "Auto"))
+                                                      ((value . "plan") (name . "Plan"))]))
+                                         ((id . "thought_level") (category . "thought_level")
+                                          (type . "select")
+                                          (currentValue . ,(if (equal cid "thought_level") val "medium"))
+                                          (options . [((value . "medium") (name . "Medium"))
+                                                      ((value . "high") (name . "High"))]))])))))))))
+          (setq source (agent-ide--create-session dir t))
+          (setf (agent-ide-session-acp-session-id source) "orig-789"
+                (agent-ide-session-initialized source) t
+                (agent-ide-session-capabilities source) '((sessionCapabilities (fork)))
+                (agent-ide-session-status source) "idle")
+          ;; Source was explicitly switched to "plan"; thought_level not set on source.
+          (agent-ide--session-metadata-put
+           source :config-options
+           '[((id . "mode") (category . "mode") (type . "select")
+              (currentValue . "plan")
+              (options . [((value . "default") (name . "Default"))
+                          ((value . "auto") (name . "Auto"))
+                          ((value . "plan") (name . "Plan"))]))])
+          (setq forked (agent-ide--fork-session source))
+          ;; Source's "plan" overrides default "auto"; default "high" applies for thought_level.
+          (should (equal (nreverse set-calls)
+                         '(("mode" . "plan")
+                           ("thought_level" . "high")))))
+      (dolist (s (copy-sequence agent-ide--sessions))
+        (when (buffer-live-p (agent-ide-session-buffer s))
+          (kill-buffer (agent-ide-session-buffer s)))))))
+
 (provide 'agent-ide-fork-test)
 
 ;;; agent-ide-fork-test.el ends here
