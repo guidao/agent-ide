@@ -119,8 +119,8 @@
   :group 'agent-ide)
 
 (defface agent-ide-activity-bar-face
-  '((t :extend t))
-  "Subtle surface face for the live execution activity bar above the prompt."
+  '((t :inherit default :extend t))
+  "Default-background surface face for the live execution activity line."
   :group 'agent-ide)
 
 (defface agent-ide-spacer-face
@@ -467,7 +467,6 @@ When nil or zero, the icon is displayed without animation.")
          (accent-fg (agent-ide-renderer--face-fg-color 'font-lock-keyword-face (if dark-p "#61afef" "#2563eb")))
          (meta-fg (agent-ide-renderer--blend-colors fg bg (if dark-p 0.44 0.40)))
          (approval-bg (agent-ide-renderer--blend-colors bg warn-fg (if dark-p 0.11 0.07)))
-         (activity-bg (agent-ide-renderer--blend-colors bg accent-fg (if dark-p 0.09 0.055)))
          (done-bar-fg (agent-ide-renderer--blend-colors succ-fg bg (if dark-p 0.14 0.12)))
          (muted-bar-fg (agent-ide-renderer--blend-colors fg bg (if dark-p 0.58 0.54)))
          (stripe-running (agent-ide-renderer--blend-colors warn-fg card-bg (if dark-p 0.22 0.25)))
@@ -486,7 +485,7 @@ When nil or zero, the icon is displayed without animation.")
     (face-spec-set 'agent-ide-approval-card-face
                    `((t :inherit nil :background ,approval-bg :extend t)))
     (face-spec-set 'agent-ide-activity-bar-face
-                   `((t :inherit nil :background ,activity-bg :extend t)))
+                   `((t :inherit nil :background ,bg :extend t)))
     (face-spec-set 'agent-ide-spacer-face
                    `((t :inherit nil :background ,bg :foreground ,bg :height 0.55 :extend t)))
     (face-spec-set 'agent-ide-card-title-face
@@ -545,7 +544,8 @@ When nil or zero, the icon is displayed without animation.")
   "Refresh all Agent IDE faces and session inputs after theme change."
   (agent-ide-renderer-refresh-faces)
   (dolist (session agent-ide--sessions)
-    (agent-ide-renderer-refresh-session-input session)))
+    (agent-ide-renderer-refresh-session-input session)
+    (agent-ide-renderer-refresh-activity-bar session t)))
 
 (add-hook 'enable-theme-functions #'agent-ide-renderer-refresh-all-theme)
 
@@ -2842,7 +2842,7 @@ Use a compact text fallback in terminals and builds without PNG support."
         "Question awaiting answer")))
 
 (defun agent-ide-renderer--activity-button (label face help fn)
-  "Return a clickable control inside the activity bar."
+  "Return a lightweight clickable control inside the activity line."
   (let ((map (make-sparse-keymap))
         (handler (lambda (&optional _event)
                    (interactive)
@@ -2852,12 +2852,22 @@ Use a compact text fallback in terminals and builds without PNG support."
     (propertize label
                 'face face
                 'mouse-face 'highlight
+                'pointer 'hand
                 'keymap map
                 'follow-link t
                 'help-echo help)))
 
+(defun agent-ide-renderer--activity-separator ()
+  "Return a subtle full-width horizontal hairline below the activity line."
+  (concat (if (display-graphic-p)
+              (propertize " "
+                          'display '(space :align-to (- right 1))
+                          'face 'agent-ide-hrule-face)
+            (propertize (make-string 36 ?─) 'face 'agent-ide-card-meta-face))
+          (propertize "\n" 'face '(:height 0.45))))
+
 (defun agent-ide-renderer--activity-bar-string (session)
-  "Format the live execution activity bar string for SESSION."
+  "Format the minimal transparent live activity line for SESSION."
   (let* ((status (downcase (or (agent-ide-session-status session) "")))
          (approval (agent-ide-renderer--activity-pending-approval session))
          (active-tool (unless approval (agent-ide-renderer--activity-active-tool session)))
@@ -2867,40 +2877,38 @@ Use a compact text fallback in terminals and builds without PNG support."
                     (agent-ide-renderer--format-duration
                      (max 0.1 (- (float-time) turn-start)))))
          (steps (or (agent-ide--session-metadata-get session :turn-tool-count) 0))
-         (kind (cond
-                (approval 'running)
-                ((equal status "interrupting") 'running)
-                (t 'running)))
+         (tone (cond
+                ((or approval (equal status "interrupting")) 'ask)
+                ((member status '("running" "working")) 'running)
+                (t 'pending)))
+         (spinner-face (pcase tone
+                         ('ask 'agent-ide-card-bar-running-face)
+                         ('running 'agent-ide-card-bar-done-face)
+                         (_ 'font-lock-constant-face)))
          (spinner (propertize (agent-ide-renderer--activity-spinner-glyph)
-                              'face 'agent-ide-card-bar-running-face))
-         (phase
+                              'face spinner-face))
+         (phase-text
           (cond
            (approval
             (let ((short (truncate-string-to-width approval 40 nil nil "…")))
-              (propertize (format "Awaiting response · %s" short)
-                          'face 'agent-ide-card-bar-running-face)))
-           ((equal status "interrupting")
-            (propertize "Interrupting…" 'face 'agent-ide-card-bar-running-face))
-           ((equal status "initializing")
-            (propertize "Initializing ACP…" 'face 'agent-ide-card-title-face))
-           ((equal status "creating-session")
-            (propertize "Creating session…" 'face 'agent-ide-card-title-face))
-           ((equal status "forking")
-            (propertize "Forking session…" 'face 'agent-ide-card-title-face))
-           ((equal status "resuming")
-            (propertize "Restoring session…" 'face 'agent-ide-card-title-face))
+              (format "Awaiting response · %s" short)))
+           ((equal status "interrupting") "Interrupting…")
+           ((equal status "initializing") "Initializing ACP…")
+           ((equal status "creating-session") "Creating session…")
+           ((equal status "forking") "Forking session…")
+           ((equal status "resuming") "Restoring session…")
            (active-tool
             (let* ((raw-title (or (car active-tool) "Tool"))
                    (title (if (string= raw-title "Ran command") "Running command" raw-title))
                    (short (truncate-string-to-width title 44 nil nil "…")))
-              (propertize (format "Running · %s" short)
-                          'face 'agent-ide-card-title-face)))
-           ((eq stream-kind 'thought)
-            (propertize "Thinking…" 'face 'agent-ide-card-title-face))
-           ((eq stream-kind 'message)
-            (propertize "Writing…" 'face 'agent-ide-card-title-face))
-           (t
-            (propertize "Working…" 'face 'agent-ide-card-title-face))))
+              (format "Running · %s" short)))
+           ((eq stream-kind 'thought) "Thinking…")
+           ((eq stream-kind 'message) "Writing…")
+           (t "Working…")))
+         (phase (propertize phase-text
+                            'face (if (eq tone 'ask)
+                                      'agent-ide-card-bar-running-face
+                                    'agent-ide-card-meta-face)))
          (meta-parts
           (delq nil
                 (list (when (> steps 0)
@@ -2914,7 +2922,7 @@ Use a compact text fallback in terminals and builds without PNG support."
            (approval
             (agent-ide-renderer--activity-button
              "[C-c C-a allow]"
-             'agent-ide-card-action-face
+             'agent-ide-card-bar-running-face
              "Approve pending permission (C-c C-a)"
              (lambda ()
                (when (buffer-live-p (agent-ide-session-buffer session))
@@ -2924,19 +2932,22 @@ Use a compact text fallback in terminals and builds without PNG support."
            ((member status '("running" "working"))
             (agent-ide-renderer--activity-button
              "[C-c C-c stop]"
-             'agent-ide-card-action-face
+             'agent-ide-card-meta-face
              "Interrupt active turn (C-c C-c)"
              (lambda ()
                (when (buffer-live-p (agent-ide-session-buffer session))
                  (with-current-buffer (agent-ide-session-buffer session)
                    (when (fboundp 'agent-ide-interrupt)
-                     (call-interactively #'agent-ide-interrupt)))))))))
-         (bar (agent-ide-renderer--card-bar kind 'agent-ide-activity-bar-face))
-         (line (concat bar spinner " " phase (or meta "")
-                       (when action (concat "  " action))
-                       "\n")))
-    (add-face-text-property 0 (length line) 'agent-ide-activity-bar-face 'append line)
-    (concat line (propertize "\n" 'face 'agent-ide-spacer-face))))
+                     (call-interactively #'agent-ide-interrupt))))))))))
+    (let ((result (concat spinner " " phase (or meta "")
+                          (when action (concat "  " action))
+                          "\n"
+                          (agent-ide-renderer--activity-separator))))
+      ;; Explicitly paint with default buffer background so the overlay's
+      ;; `before-string' does not inherit `agent-ide-user-prompt-face' from
+      ;; the input padding character at the anchor position.
+      (add-face-text-property 0 (length result) 'agent-ide-activity-bar-face 'append result)
+      result)))
 
 (defun agent-ide-renderer-clear-activity-bar (session)
   "Delete SESSION's live execution activity bar overlay, if any."
