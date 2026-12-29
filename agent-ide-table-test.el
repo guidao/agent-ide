@@ -47,6 +47,36 @@
   (let ((text (agent-ide-table--row '("a" "b" "c") '(5 5 5) '(left center right) nil)))
     (should (equal text "│ a     │   b   │     c │"))))
 
+(ert-deftest agent-ide-table-breaks-lines-on-html-br-tags ()
+  "Table cells break lines on <br>, <br/>, <BR />, while keeping `<br>` literal."
+  (let ((source (concat "| Col A | Col B |\n"
+                        "|---|---:|\n"
+                        "| first<br>second<BR />third | **top** <br/> bottom |\n"
+                        "| `<br>` | a<br><br>b |\n")))
+    (agent-ide-table-test--with source 60
+      (should (equal source (buffer-substring-no-properties 1 (point-max))))
+      (should (= 1 (length agent-ide-table--tables)))
+      (let* ((rows (agent-ide-table-test--displays))
+             (row1-lines (split-string (nth 2 rows) "\n"))
+             (row2-lines (split-string (nth 3 rows) "\n")))
+        ;; Row 1 has 3 explicit lines on the left and 2 right-aligned lines on the right.
+        (should (= 3 (length row1-lines)))
+        (should-not (string-match-p "<br" (nth 2 rows)))
+        (should (string-match-p "first" (nth 0 row1-lines)))
+        (should (string-match-p "top" (nth 0 row1-lines)))
+        (should (string-match-p "second" (nth 1 row1-lines)))
+        (should (string-match-p "bottom" (nth 1 row1-lines)))
+        (should (string-match-p "third" (nth 2 row1-lines)))
+        ;; Natural column widths reflect longest line per cell, not concatenated length.
+        (let ((widths (mapcar #'string-width (split-string (string-join rows "\n") "\n"))))
+          (should (= 1 (length (delete-dups widths))))
+          (should (< (car widths) 30)))
+        ;; Row 2 preserves literal `<br>` inside inline code, and renders double <br> blank line.
+        (should (= 3 (length row2-lines)))
+        (should (string-match-p "<br>" (nth 0 row2-lines)))
+        (should (string-match-p "│ a │\\|a │" (nth 0 row2-lines)))
+        (should (string-match-p "b │" (nth 2 row2-lines)))))))
+
 (ert-deftest agent-ide-table-keeps-links-actionable ()
   (agent-ide-table-test--with "| Link | Value |\n|---|---|\n| [docs](https://example.test) | **bold** |\n" 40
     (let* ((row (car (last (agent-ide-table-test--displays))))

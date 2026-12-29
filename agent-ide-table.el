@@ -68,6 +68,11 @@
                              ((string-suffix-p ":" s) 'right)
                              (t 'left))) cells)))
 
+(defun agent-ide-table--inline-code-p (cell pos)
+  "Return non-nil when POS in CELL belongs to an inline code span."
+  (memq 'agent-ide-inline-code-face
+        (ensure-list (get-text-property pos 'face cell))))
+
 (defun agent-ide-table--visible (cell)
   "Copy visible text of CELL, retaining inline colors and link actions."
   (let ((pos 0) parts)
@@ -75,6 +80,7 @@
       (let* ((preview (get-text-property pos 'agent-ide-latex-preview cell))
              (display (or (car-safe preview) (get-text-property pos 'display cell)))
              (image (and (eq (car-safe display) 'image) display))
+             (inline-code (agent-ide-table--inline-code-p cell pos))
              (end (cond (preview (next-single-property-change pos 'agent-ide-latex-preview cell (length cell)))
                         ((or image (and (stringp display) (not (string-empty-p display))))
                          (next-single-property-change pos 'display cell (length cell)))
@@ -88,6 +94,11 @@
         (remove-text-properties 0 (length part)
                                 '(display nil invisible nil read-only nil field nil
                                   button nil category nil keymap nil local-map nil) part)
+        (unless image
+          (setq part (replace-regexp-in-string "[\t\r\n]" " " part))
+          (unless inline-code
+            (let ((case-fold-search t))
+              (setq part (replace-regexp-in-string "<br[ \t]*/?>" "\n" part)))))
         (when url
           (let ((map (make-sparse-keymap)))
             (define-key map [mouse-1]
@@ -101,7 +112,9 @@
     (let ((text (apply #'concat (nreverse parts))))
       ;; Markdown escapes are literal characters, not layout delimiters.
       (setq text (replace-regexp-in-string "\\\\\\([|\\\\]\\)" "\\1" text))
-      (setq text (replace-regexp-in-string "[\t\r\n]" " " text))
+      ;; Trim spaces immediately adjacent to explicit <br> line breaks.
+      (when (string-search "\n" text)
+        (setq text (replace-regexp-in-string " *\n *" "\n" text)))
       ;; Force the grid font/size, while retaining foregrounds and emphasis.
       (add-face-text-property 0 (length text) 'agent-ide-table-face nil text)
       text)))
@@ -159,9 +172,12 @@
   (let ((natural (make-vector columns 1)) (minimum (make-vector columns 1)))
     (dolist (row rows)
       (cl-loop for cell in (nth 2 row) for i from 0 below columns do
-               (aset natural i (max (aref natural i) (agent-ide-table--text-width cell)))
-               (dolist (glyph (agent-ide-table--units cell))
-                 (aset minimum i (max (aref minimum i) (if (get-text-property 0 'agent-ide-table-image glyph) 1 (string-width glyph)))))))
+               (dolist (line (split-string cell "\n"))
+                 (aset natural i (max (aref natural i) (agent-ide-table--text-width line)))
+                 (dolist (glyph (agent-ide-table--units line))
+                   (aset minimum i (max (aref minimum i)
+                                        (if (get-text-property 0 'agent-ide-table-image glyph)
+                                            1 (string-width glyph))))))))
     (cons natural minimum)))
 
 (defun agent-ide-table--widths (metrics available)
@@ -193,9 +209,12 @@
       (when pieces (push (apply #'concat (nreverse pieces)) lines))
       (nreverse lines))))
 
-(defun agent-ide-table--wrap (text width)
-  "Wrap TEXT at WIDTH columns, keeping words together when possible."
-  (if (<= (agent-ide-table--text-width text) width) (list text)
+(defun agent-ide-table--wrap-line (text width)
+  "Wrap a single explicit line TEXT at WIDTH columns, keeping words together."
+  (cond
+   ((string-empty-p text) (list ""))
+   ((<= (agent-ide-table--text-width text) width) (list text))
+   (t
     (let ((line "") lines)
       (dolist (word (split-string text " +" t))
         (cond
@@ -209,7 +228,14 @@
           (setq line (concat line " " word)))
          (t (push line lines) (setq line word))))
       (unless (string-empty-p line) (push line lines))
-      (or (nreverse lines) (list "")))))
+      (or (nreverse lines) (list ""))))))
+
+(defun agent-ide-table--wrap (text width)
+  "Wrap TEXT at WIDTH columns, honoring explicit line breaks."
+  (if (string-search "\n" text)
+      (cl-mapcan (lambda (line) (agent-ide-table--wrap-line line width))
+                 (split-string text "\n"))
+    (agent-ide-table--wrap-line text width)))
 
 (defun agent-ide-table--row (cells widths aligns header &optional window)
   "Lay out CELLS with WIDTHS and ALIGNS; emphasize HEADER cells."
